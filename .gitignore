@@ -6,7 +6,9 @@ obj/
 .vs/
 TestResults/
 *.trx
-artifacts/
+# Anchored: a bare "artifacts/" also ignores source folders named Artifacts on Windows.
+/artifacts/
+/src/ControlPlane/CrossLab.Api/artifacts/
 
 # Node
 node_modules/
@@ -30,4 +32,3 @@ appsettings.*.local.json
 node-state.json
 
 # Evidence written by the API during local development
-artifacts/

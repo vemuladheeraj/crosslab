@@ -11,6 +11,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /app .
 ENV ASPNETCORE_HTTP_PORTS=8080
+RUN mkdir -p /var/lib/crosslab-artifacts && chown $APP_UID /var/lib/crosslab-artifacts
 EXPOSE 8080
 USER $APP_UID
 ENTRYPOINT ["dotnet", "CrossLab.Api.dll"]

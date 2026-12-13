@@ -28,3 +28,6 @@ Thumbs.db
 *.local.json
 appsettings.*.local.json
 node-state.json
+
+# Evidence written by the API during local development
+artifacts/

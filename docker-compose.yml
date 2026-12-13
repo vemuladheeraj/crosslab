@@ -1,8 +1,10 @@
 # CrossLab local stack.
 #
 #   Database only (for `dotnet run` development):  docker compose up -d postgres
-#   Full stack (postgres + api + dashboard):       docker compose up -d --build
-#   Plus a Linux node agent container:             docker compose --profile agent up -d --build
+#   Full stack (postgres, api, dashboard, agent):  docker compose up -d --build
+#
+# The node agent mounts the Docker socket so it can start one browser container per session.
+# That gives it control of the Docker host: run this stack only on a machine you trust it with.
 #
 # Copy .env.example to .env and change the secrets before exposing this anywhere.
 
@@ -34,6 +36,13 @@ services:
       ConnectionStrings__CrossLab: Host=postgres;Port=5432;Database=crosslab;Username=crosslab;Password=${POSTGRES_PASSWORD:-crosslab}
       Database__MigrateOnStartup: "true"
       Nodes__RegistrationToken: ${CROSSLAB_REGISTRATION_TOKEN:-dev-registration-token-change-me}
+      # Requests naming any other host are refused. This stops pages in a session browser (which can
+      # reach the Docker host by IP) and DNS rebinding from calling the API.
+      AllowedHosts: ${CROSSLAB_ALLOWED_HOSTS:-localhost;127.0.0.1;[::1];api}
+      Sessions__PublicUrl: http://localhost:${CROSSLAB_API_PORT:-5080}/
+      Artifacts__Directory: /var/lib/crosslab-artifacts
+    volumes:
+      - artifacts:/var/lib/crosslab-artifacts
     ports:
       - "127.0.0.1:${CROSSLAB_API_PORT:-5080}:8080"
     depends_on:
@@ -53,17 +62,38 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/node-agent.Dockerfile
-    profiles: ["agent"]
+    # Root is needed to use the mounted Docker socket. Browser containers never receive it.
+    user: "0"
+    restart: unless-stopped
     environment:
       Agent__ControlPlaneUrl: http://api:8080/
       Agent__RegistrationToken: ${CROSSLAB_REGISTRATION_TOKEN:-dev-registration-token-change-me}
       Agent__NodeName: docker-linux-agent
       Agent__Capabilities__0: container
+      Agent__Runtime__Connectivity: Network
+      Agent__Gateway__ListenUrl: http://0.0.0.0:5090
+      Agent__Gateway__AdvertisedUrl: http://node-agent:5090
     volumes:
       - agent-state:/var/lib/crosslab-agent
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       - api
+
+  # Real-browser tests: docker compose --profile e2e run --rm --build e2e
+  e2e:
+    build:
+      context: .
+      dockerfile: deploy/docker/e2e.Dockerfile
+    profiles: ["e2e"]
+    environment:
+      CROSSLAB_E2E_URL: http://api:8080/
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - api
+      - node-agent
 
 volumes:
   postgres-data:
   agent-state:
+  artifacts:

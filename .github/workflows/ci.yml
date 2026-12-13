@@ -79,4 +79,29 @@ jobs:
     needs: [backend, dashboard]
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose --profile agent build
+      - run: docker compose build
+
+  browser-e2e:
+    name: Browser sessions (real containers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [backend, dashboard]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Pull the catalogue's browser images
+        run: |
+          jq -r '.Sessions.Environments[].Image' src/ControlPlane/CrossLab.Api/appsettings.json | xargs -n1 docker pull --quiet
+      - run: docker compose up -d --build
+      - name: Wait for a node that can run browsers
+        run: |
+          timeout 180 bash -c 'until curl -fs http://localhost:5080/api/v1/environments | jq -e "all(.available)" >/dev/null; do sleep 2; done'
+      - name: Run Selenium, viewer, expiry and cleanup tests
+        env:
+          CROSSLAB_E2E_URL: http://localhost:5080/
+        run: dotnet test tests/CrossLab.E2E.Tests --logger "console;verbosity=normal"
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --no-color

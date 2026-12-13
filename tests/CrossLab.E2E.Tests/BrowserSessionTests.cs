@@ -162,10 +162,11 @@ public sealed class BrowserSessionTests : IDisposable
         _api.Dispose();
     }
 
+    // One CPU each, so that two sessions fit on a two-CPU machine such as a hosted CI runner.
     private async Task<CreateSessionResponse> CreateReadySessionAsync(string environment, string mode, int timeoutMinutes = 10)
     {
         using var response = await _api.PostAsJsonAsync(
-            ApiRoutes.Sessions, new CreateSessionRequest(environment, mode, timeoutMinutes));
+            ApiRoutes.Sessions, new CreateSessionRequest(environment, mode, timeoutMinutes, Cpu: 1));
         response.EnsureSuccessStatusCode();
         var created = (await response.Content.ReadFromJsonAsync<CreateSessionResponse>())!;
         _created.Add(created.Session.Id);

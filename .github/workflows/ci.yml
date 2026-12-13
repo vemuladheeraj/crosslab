@@ -32,7 +32,7 @@ jobs:
       - run: dotnet restore CrossLab.slnx
       - run: dotnet build CrossLab.slnx --no-restore -c Release
       - run: dotnet test CrossLab.slnx --no-build -c Release --logger "trx" --results-directory TestResults
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-${{ matrix.os }}

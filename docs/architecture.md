@@ -15,8 +15,8 @@ CrossLab is a **control plane** plus a fleet of **execution nodes**.
                 ┌───────▼───────┐          ┌────────┴─────────────────────────┐
                 │  PostgreSQL   │          │ Node agent (.NET Worker)          │
                 └───────────────┘          │  Windows / Linux / (macOS later)  │
-                                           │  later: Selenium Grid, Playwright,│
-                                           │  Android Emulator, Appium         │
+                                           │  browser containers + gateway,   │
+                                           │  later: Playwright, Android      │
                                            └──────────────────────────────────┘
 ```
 
@@ -26,7 +26,7 @@ One deployable, split into projects with strict dependency direction:
 
 | Project | Depends on | Responsibility |
 |---|---|---|
-| `CrossLab.Domain` | nothing | Entities and invariants (`ExecutionNode`, `NodeStatus`) |
+| `CrossLab.Domain` | nothing | Entities and invariants (`ExecutionNode`, `BrowserSession`) |
 | `CrossLab.Contracts` | nothing | Wire DTOs, routes and header names shared with agents and clients |
 | `CrossLab.Application` | Domain, Contracts | Use cases (`NodeService`), options, repository abstractions |
 | `CrossLab.Infrastructure` | Application | EF Core `CrossLabDbContext`, migrations, repositories, health checks |
@@ -48,6 +48,21 @@ Node states: `Online`, `Offline`, `Draining` (reserved for scheduling in Phase 2
 
 A Vite single-page app. In development Vite proxies `/api` and `/health` to the API; in Docker nginx does the same, so the browser only talks to one origin and no CORS configuration is needed.
 
-## What comes next
+## Browser sessions
 
-Phase 2 adds sessions and the first runtime provider (Selenium Grid in Docker for Chrome/Firefox/Edge), a WebDriver-compatible endpoint so existing C# Selenium tests only change their URL, and noVNC for live viewing. See [roadmap.md](roadmap.md).
+```
+ Selenium test ──/wd/hub──┐
+ Dashboard viewer ──ws────┤
+                  ┌───────▼────────┐  session key  ┌──────────────┐  per-session  ┌───────────────────┐
+                  │ Control plane  │ ────────────▶ │ Node gateway │ ────────────▶ │ Selenium container │
+                  └───────▲────────┘               └──────▲───────┘   password    └───────────────────┘
+                          └────── sessions/sync (agent polls) ─┘
+```
+
+- `SessionCoordinator` allocates nodes, applies timeouts, handles lost nodes and collects live evidence.
+- `NodeSessionSyncService` applies node reports and returns desired state ([ADR 0002](adr/0002-node-session-sync.md)).
+- `IBrowserRuntime` hides how a node hosts a browser; `DockerBrowserRuntime` is the only implementation.
+- `IArtifactStore` stores evidence on local disk and can be replaced by object storage.
+- Traffic is described in [ADR 0003](adr/0003-session-gateway.md).
+
+Database tables added in Phase 2: `browser_sessions`, `session_events`, `session_artifacts`, and `execution_nodes.gateway_url`.

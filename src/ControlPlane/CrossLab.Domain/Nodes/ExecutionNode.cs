@@ -37,6 +37,9 @@ public sealed class ExecutionNode
     /// <summary>Free-form capability tags advertised by the node, e.g. "docker", "android-emulator".</summary>
     public List<string> Capabilities { get; private set; } = [];
 
+    /// <summary>Base URL of the node's session gateway, or null if it cannot host sessions.</summary>
+    public string? GatewayUrl { get; private set; }
+
     public NodeStatus Status { get; private set; }
 
     /// <summary>Hash of the per-node secret used to authenticate heartbeats. The plain secret is never stored.</summary>
@@ -126,6 +129,7 @@ public sealed class ExecutionNode
         OperatingSystem = host.OperatingSystem;
         Architecture = host.Architecture;
         AgentVersion = host.AgentVersion;
+        GatewayUrl = host.GatewayUrl;
         CpuCount = Math.Max(0, host.CpuCount);
         MemoryMb = Math.Max(0, host.MemoryMb);
         Capabilities = host.Capabilities

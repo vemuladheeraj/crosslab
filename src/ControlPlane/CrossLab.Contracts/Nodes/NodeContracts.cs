@@ -8,7 +8,8 @@ public sealed record RegisterNodeRequest(
     string AgentVersion,
     int CpuCount,
     long MemoryMb,
-    IReadOnlyList<string> Capabilities);
+    IReadOnlyList<string> Capabilities,
+    string? GatewayUrl = null);
 
 /// <summary>
 /// Returned once on registration. <see cref="NodeSecret"/> is shown only here; the agent must store it
@@ -26,7 +27,8 @@ public sealed record NodeHeartbeatRequest(
     string AgentVersion,
     int CpuCount,
     long MemoryMb,
-    IReadOnlyList<string> Capabilities);
+    IReadOnlyList<string> Capabilities,
+    string? GatewayUrl = null);
 
 public sealed record NodeHeartbeatResponse(
     string Status,

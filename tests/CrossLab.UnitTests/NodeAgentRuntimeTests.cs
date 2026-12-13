@@ -1,0 +1,214 @@
+using CrossLab.Contracts.Sessions;
+using CrossLab.NodeAgent;
+using CrossLab.NodeAgent.Runtime;
+using CrossLab.NodeAgent.Sessions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace CrossLab.UnitTests;
+
+public class NodeAgentRuntimeTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+
+    private static SessionAssignment Assignment(
+        Guid id, string action = SessionActions.Run, bool provisioned = false, string image = "selenium/standalone-chrome:1", string mode = "Automated") =>
+        new(id, action, provisioned, "chrome", image, mode, 1.5, 2048, Now.AddMinutes(10), "runtime-secret");
+
+    private static DockerBrowserRuntime Runtime(FakeDocker docker, ContainerConnectivity connectivity = ContainerConnectivity.PublishedPort)
+    {
+        var options = new RuntimeOptions { Connectivity = connectivity, SelfContainer = "agent" };
+        options.AllowedImagePrefixes.Add("selenium/standalone-");
+        options.Browsers.Add("chrome");
+        return new DockerBrowserRuntime(
+            docker, Options.Create(options), Options.Create(new AgentOptions { NodeName = "n1" }),
+            new ManualTimeProvider(Now), NullLogger<DockerBrowserRuntime>.Instance);
+    }
+
+    [Fact]
+    public void Container_is_hardened_and_keeps_secrets_off_the_command_line()
+    {
+        var (arguments, environment) = Runtime(new FakeDocker()).BuildRunCommand(Assignment(Guid.NewGuid()), "runtime-secret", 600);
+        var line = string.Join(' ', arguments);
+
+        Assert.Contains("--cap-drop ALL", line, StringComparison.Ordinal);
+        Assert.Contains("--security-opt no-new-privileges", line, StringComparison.Ordinal);
+        Assert.Contains("--memory 2048m", line, StringComparison.Ordinal);
+        Assert.Contains("--cpus 1.5", line, StringComparison.Ordinal);
+        Assert.Contains("--publish 127.0.0.1::4444", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("--privileged", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("docker.sock", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("--volume", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(environment["SE_ROUTER_PASSWORD"], line, StringComparison.Ordinal);
+        Assert.DoesNotContain(environment["SE_VNC_PASSWORD"], line, StringComparison.Ordinal);
+        Assert.EndsWith("600 /opt/bin/entry_point.sh", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Containerised_agent_publishes_no_ports()
+    {
+        var (arguments, _) = Runtime(new FakeDocker(), ContainerConnectivity.Network)
+            .BuildRunCommand(Assignment(Guid.NewGuid()), "runtime-secret", 600);
+
+        Assert.DoesNotContain("--publish", arguments);
+    }
+
+    [Theory]
+    [InlineData("alpine:3")]
+    [InlineData("selenium/standalone-chrome:latest")]
+    public async Task Unapproved_images_are_never_run(string image)
+    {
+        var docker = new FakeDocker();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Runtime(docker).StartAsync(Assignment(Guid.NewGuid(), image: image), CancellationToken.None));
+        Assert.Empty(docker.Commands);
+    }
+
+    [Fact]
+    public async Task Start_tolerates_a_network_left_by_an_earlier_attempt()
+    {
+        var docker = new FakeDocker { NetworkExists = true };
+
+        await Runtime(docker).StartAsync(Assignment(Guid.NewGuid()), CancellationToken.None);
+
+        Assert.Contains(docker.Commands, c => c[0] == "run");
+    }
+
+    [Theory]
+    [InlineData(0, "linux", true)]
+    [InlineData(0, "windows", false)]
+    [InlineData(1, "", false)]
+    public async Task Capabilities_need_a_linux_docker_engine(int exitCode, string os, bool available)
+    {
+        var docker = new FakeDocker { Result = new CommandResult(exitCode, os, string.Empty) };
+
+        var capabilities = await Runtime(docker).DiscoverAsync(CancellationToken.None);
+
+        Assert.Equal(available ? ["docker", "browser:chrome"] : [], capabilities);
+    }
+
+    [Fact]
+    public async Task Supervisor_provisions_once_and_reports_ready()
+    {
+        var runtime = new FakeRuntime();
+        using var supervisor = new SessionSupervisor(runtime, new FakeProbe(), NullLogger<SessionSupervisor>.Instance);
+        var id = Guid.NewGuid();
+
+        await supervisor.ReconcileAsync([Assignment(id, mode: "Manual")], CancellationToken.None);
+        await supervisor.WaitForProvisioningAsync();
+        await supervisor.ReconcileAsync([Assignment(id, mode: "Manual")], CancellationToken.None);
+
+        Assert.Equal(1, runtime.Starts);
+        var reports = supervisor.TakeReports(10);
+        Assert.Equal([SessionPhases.Starting, SessionPhases.Ready], reports.Select(r => r.Phase));
+        Assert.Equal("driver-1", reports[1].WebDriverSessionId);
+    }
+
+    [Fact]
+    public async Task Supervisor_reports_startup_errors()
+    {
+        var runtime = new FakeRuntime { FailStart = true };
+        using var supervisor = new SessionSupervisor(runtime, new FakeProbe(), NullLogger<SessionSupervisor>.Instance);
+
+        await supervisor.ReconcileAsync([Assignment(Guid.NewGuid())], CancellationToken.None);
+        await supervisor.WaitForProvisioningAsync();
+
+        var failure = supervisor.TakeReports(10)[^1];
+        Assert.Equal(SessionPhases.Failed, failure.Phase);
+        Assert.Equal("no image", failure.Message);
+    }
+
+    [Fact]
+    public async Task Supervisor_reports_a_ready_browser_that_disappeared()
+    {
+        using var supervisor = new SessionSupervisor(new FakeRuntime(), new FakeProbe(), NullLogger<SessionSupervisor>.Instance);
+
+        await supervisor.ReconcileAsync([Assignment(Guid.NewGuid(), provisioned: true)], CancellationToken.None);
+
+        Assert.Equal(SessionPhases.Failed, Assert.Single(supervisor.TakeReports(10)).Phase);
+    }
+
+    [Fact]
+    public async Task Supervisor_removes_stopped_sessions_and_orphans()
+    {
+        var runtime = new FakeRuntime();
+        var stopped = Guid.NewGuid();
+        var orphan = Guid.NewGuid();
+        runtime.Containers[stopped] = true;
+        runtime.Containers[orphan] = true;
+        using var supervisor = new SessionSupervisor(runtime, new FakeProbe(), NullLogger<SessionSupervisor>.Instance);
+
+        await supervisor.ReconcileAsync([Assignment(stopped, SessionActions.Remove)], CancellationToken.None);
+
+        Assert.Empty(runtime.Containers);
+        var report = Assert.Single(supervisor.TakeReports(10));
+        Assert.Equal((stopped, SessionPhases.Removed, "log"), (report.SessionId, report.Phase, report.ContainerLog));
+    }
+
+    private sealed class FakeDocker : IDockerCli
+    {
+        public List<IReadOnlyList<string>> Commands { get; } = [];
+
+        public CommandResult Result { get; init; } = new(0, string.Empty, string.Empty);
+
+        public bool NetworkExists { get; init; }
+
+        public Task<CommandResult> RunAsync(
+            IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken)
+        {
+            Commands.Add(arguments);
+            return Task.FromResult(NetworkExists && arguments[0] == "network"
+                ? new CommandResult(1, string.Empty, "network with name x already exists")
+                : Result);
+        }
+    }
+
+    private sealed class FakeRuntime : IBrowserRuntime
+    {
+        public Dictionary<Guid, bool> Containers { get; } = [];
+
+        public bool FailStart { get; init; }
+
+        public int Starts { get; private set; }
+
+        public Task<IReadOnlyList<string>> DiscoverAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["docker"]);
+
+        public Task StartAsync(SessionAssignment assignment, CancellationToken cancellationToken)
+        {
+            Starts++;
+            if (FailStart)
+            {
+                throw new InvalidOperationException("no image");
+            }
+
+            Containers[assignment.SessionId] = true;
+            return Task.CompletedTask;
+        }
+
+        public Task<RuntimeEndpoints?> GetEndpointsAsync(Guid sessionId, CancellationToken cancellationToken) =>
+            Task.FromResult<RuntimeEndpoints?>(new RuntimeEndpoints(new Uri("http://c:4444/"), new Uri("http://c:7900/")));
+
+        public Task<IReadOnlyList<RuntimeInstance>> ListAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RuntimeInstance>>(Containers.Select(c => new RuntimeInstance(c.Key, c.Value)).ToList());
+
+        public Task<string> GetLogAsync(Guid sessionId, CancellationToken cancellationToken) => Task.FromResult("log");
+
+        public Task RemoveAsync(Guid sessionId, CancellationToken cancellationToken)
+        {
+            Containers.Remove(sessionId);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeProbe : IBrowserProbe
+    {
+        public Task WaitUntilReadyAsync(RuntimeEndpoints endpoints, string runtimeSecret, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<string> OpenBrowserAsync(
+            RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken) =>
+            Task.FromResult("driver-1");
+    }
+}

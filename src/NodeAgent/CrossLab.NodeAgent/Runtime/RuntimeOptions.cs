@@ -1,0 +1,62 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace CrossLab.NodeAgent.Runtime;
+
+/// <summary>How the agent reaches the browser containers it starts.</summary>
+public enum ContainerConnectivity
+{
+    /// <summary>The agent runs on the Docker host: container ports are published on 127.0.0.1.</summary>
+    PublishedPort,
+
+    /// <summary>The agent is itself a container: it joins each session network and publishes nothing.</summary>
+    Network,
+}
+
+public sealed class RuntimeOptions
+{
+    public const string SectionName = "Agent:Runtime";
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Path or name of the Docker CLI.</summary>
+    [Required(AllowEmptyStrings = false)]
+    public string DockerCommand { get; set; } = "docker";
+
+    /// <summary>Browsers this node offers when Docker can run Linux containers.</summary>
+    public List<string> Browsers { get; } = [];
+
+    /// <summary>Only images starting with one of these are ever run.</summary>
+    public List<string> AllowedImagePrefixes { get; } = [];
+
+    public ContainerConnectivity Connectivity { get; set; } = ContainerConnectivity.PublishedPort;
+
+    /// <summary>This agent's own container, for <see cref="ContainerConnectivity.Network"/>. Defaults to the host name.</summary>
+    public string? SelfContainer { get; set; }
+
+    [Range(128, 8192)]
+    public int ShmSizeMb { get; set; } = 1024;
+
+    [Range(256, 32768)]
+    public int PidsLimit { get; set; } = 2048;
+
+    /// <summary>All session containers are removed after this long without contact with the control plane.</summary>
+    [Range(15, 3600)]
+    public int ControlPlaneLeaseSeconds { get; set; } = 60;
+
+    [Range(10, 1800)]
+    public int ReadinessTimeoutSeconds { get; set; } = 120;
+}
+
+public sealed class GatewayOptions
+{
+    public const string SectionName = "Agent:Gateway";
+
+    /// <summary>Where the session gateway listens. Loopback unless the control plane is on another host.</summary>
+    [Required(AllowEmptyStrings = false)]
+    public string ListenUrl { get; set; } = "http://127.0.0.1:5090";
+
+    /// <summary>The address the control plane uses. Defaults to <see cref="ListenUrl"/>.</summary>
+    public string? AdvertisedUrl { get; set; }
+
+    public string EffectiveUrl => string.IsNullOrWhiteSpace(AdvertisedUrl) ? ListenUrl : AdvertisedUrl;
+}

@@ -10,10 +10,14 @@ COPY src/NodeAgent/ src/NodeAgent/
 RUN dotnet restore src/NodeAgent/CrossLab.NodeAgent/CrossLab.NodeAgent.csproj
 RUN dotnet publish src/NodeAgent/CrossLab.NodeAgent/CrossLab.NodeAgent.csproj -c Release -o /app --no-restore
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+# The agent drives the host's Docker engine through the CLI. Browser containers never get the socket.
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
 COPY --from=build /app .
 ENV Agent__StateDirectory=/var/lib/crosslab-agent
+# The agent sets its own listen address.
+ENV ASPNETCORE_HTTP_PORTS=
 USER root
 RUN mkdir -p /var/lib/crosslab-agent && chown $APP_UID /var/lib/crosslab-agent
 USER $APP_UID

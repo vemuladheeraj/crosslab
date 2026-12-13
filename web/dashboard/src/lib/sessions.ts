@@ -1,0 +1,42 @@
+import type { SessionDto, SessionState } from '../api/types'
+
+const FAILED: SessionState[] = ['AllocationFailed', 'StartupFailed', 'ExecutionFailed', 'TimedOut']
+const ENDED: SessionState[] = [...FAILED, 'Completed', 'Cancelled']
+const PENDING: SessionState[] = ['Requested', 'Queued', 'Allocating', 'Starting']
+
+export const isFailed = (state: SessionState) => FAILED.includes(state)
+export const isEnded = (state: SessionState) => ENDED.includes(state)
+export const isPending = (state: SessionState) => PENDING.includes(state)
+export const isLive = (state: SessionState) => state === 'Ready' || state === 'Running'
+export const canStop = (state: SessionState) => isPending(state) || isLive(state)
+
+export function countSessions(sessions: SessionDto[]) {
+  return {
+    active: sessions.filter((s) => !isEnded(s.state) && s.state !== 'Queued').length,
+    queued: sessions.filter((s) => s.state === 'Queued').length,
+    failed: sessions.filter((s) => isFailed(s.state)).length,
+  }
+}
+
+/** "45s", "12m 05s", "2h 03m". */
+export function formatDuration(from: string, to: string | null, now: Date = new Date()): string {
+  const end = to ? new Date(to) : now
+  const total = Math.max(0, Math.floor((end.getTime() - new Date(from).getTime()) / 1000))
+  const pad = (n: number) => String(n).padStart(2, '0')
+  if (total < 60) return `${total}s`
+  if (total < 3600) return `${Math.floor(total / 60)}m ${pad(total % 60)}s`
+  return `${Math.floor(total / 3600)}h ${pad(Math.floor((total % 3600) / 60))}m`
+}
+
+export type Route =
+  | { page: 'overview' | 'environments' | 'sessions' }
+  | { page: 'new'; environmentId?: string }
+  | { page: 'session'; id: string }
+
+export function parseRoute(hash: string): Route {
+  const [page, argument] = hash.replace(/^#\/?/, '').split('/')
+  if (page === 'environments') return { page: 'environments' }
+  if (page === 'new') return { page: 'new', environmentId: argument }
+  if (page === 'sessions') return argument ? { page: 'session', id: argument } : { page: 'sessions' }
+  return { page: 'overview' }
+}

@@ -8,16 +8,26 @@ Run the checker any time:
 pwsh -File scripts/verify-environment.ps1   # or: powershell -ExecutionPolicy Bypass -File scripts\verify-environment.ps1
 ```
 
-## Required for Phase 1
+## Required for development
 
 | Tool | Install | Why |
 |---|---|---|
 | .NET 10 SDK | `winget install Microsoft.DotNet.SDK.10` | API, node agent, tests |
 | Node.js 22 LTS+ | `winget install OpenJS.NodeJS.LTS` | Dashboard |
 | Git | `winget install Git.Git` | Source control |
-| Docker Desktop | `winget install Docker.DockerDesktop` | PostgreSQL now, Selenium Grid later. Use the WSL2 backend and **Linux containers**. |
+| Docker Desktop | `winget install Docker.DockerDesktop` | PostgreSQL and the browser containers. Use the WSL2 backend and **Linux containers**. |
 
 PostgreSQL can run in Docker (`docker compose up -d postgres`) or natively (`winget install PostgreSQL.PostgreSQL.17`). If you install it natively, create a `crosslab` user and database matching `appsettings.Development.json`, or override `ConnectionStrings__CrossLab`.
+
+## Smart App Control
+
+Windows 11 may block freshly built, unsigned .NET files (`An Application Control policy has blocked this file`), including `dotnet run` output and `dotnet ef`. You can still run everything through Docker. To run the .NET tooling in a container:
+
+```powershell
+docker run --rm -it -v "${PWD}:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 bash
+```
+
+Building there writes `bin/` and `obj/` into your checkout; delete them before building on Windows again.
 
 ## Needed from Phase 4 (Android)
 

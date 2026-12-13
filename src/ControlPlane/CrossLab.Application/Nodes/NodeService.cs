@@ -32,7 +32,7 @@ public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> opt
         var now = clock.GetUtcNow();
         var secret = NodeSecrets.Generate();
         var secretHash = NodeSecrets.Hash(secret);
-        var host = ToHostInfo(request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb, request.Capabilities);
+        var host = ToHostInfo(request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb, request.Capabilities, request.GatewayUrl);
         var name = request.Name.Trim();
 
         var node = await nodes.FindByNameAsync(name, cancellationToken).ConfigureAwait(false);
@@ -65,7 +65,7 @@ public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> opt
         }
 
         node.RecordHeartbeat(
-            ToHostInfo(request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb, request.Capabilities),
+            ToHostInfo(request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb, request.Capabilities, request.GatewayUrl),
             clock.GetUtcNow());
         await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
@@ -114,8 +114,13 @@ public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> opt
         n.RegisteredAt,
         n.LastHeartbeatAt);
 
-    private static NodeHostInfo ToHostInfo(string os, string arch, string agentVersion, int cpu, long memoryMb, IReadOnlyList<string>? capabilities) =>
-        new(Clip(os, 256), Clip(arch, 32), Clip(agentVersion, 64), cpu, memoryMb, capabilities ?? []);
+    private static NodeHostInfo ToHostInfo(string os, string arch, string agentVersion, int cpu, long memoryMb, IReadOnlyList<string>? capabilities, string? gatewayUrl) =>
+        new(Clip(os, 256), Clip(arch, 32), Clip(agentVersion, 64), cpu, memoryMb, capabilities ?? [], ValidGatewayUrl(gatewayUrl));
+
+    private static string? ValidGatewayUrl(string? url) =>
+        url is { Length: <= 512 } && Uri.TryCreate(url, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"
+            ? parsed.AbsoluteUri
+            : null;
 
     private static string Clip(string? value, int max)
     {

@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import { describeProblem } from '../api/client'
+import type { SessionDto, SessionState } from '../api/types'
+import { canStop, countSessions, formatDuration, parseRoute } from './sessions'
+
+const session = (state: SessionState) => ({ state }) as SessionDto
+
+describe('session helpers', () => {
+  it('counts active, queued and failed sessions', () => {
+    const states: SessionState[] = ['Queued', 'Starting', 'Running', 'Completed', 'TimedOut', 'Cancelled']
+    expect(countSessions(states.map(session))).toEqual({ active: 2, queued: 1, failed: 1 })
+  })
+
+  it.each<[SessionState, boolean]>([
+    ['Starting', true],
+    ['Running', true],
+    ['Stopping', false],
+    ['Completed', false],
+  ])('stop button for %s: %s', (state, expected) => {
+    expect(canStop(state)).toBe(expected)
+  })
+
+  it.each([
+    ['2026-12-13T10:00:45Z', '45s'],
+    ['2026-12-13T10:12:05Z', '12m 05s'],
+    ['2026-12-13T12:03:00Z', '2h 03m'],
+  ])('duration to %s is %s', (to, expected) => {
+    expect(formatDuration('2026-12-13T10:00:00Z', to)).toBe(expected)
+  })
+
+  it('parses routes', () => {
+    expect(parseRoute('')).toEqual({ page: 'overview' })
+    expect(parseRoute('#/sessions')).toEqual({ page: 'sessions' })
+    expect(parseRoute('#/sessions/abc')).toEqual({ page: 'session', id: 'abc' })
+    expect(parseRoute('#/new/chrome')).toEqual({ page: 'new', environmentId: 'chrome' })
+  })
+
+  it('prefers field errors in problem responses', () => {
+    expect(describeProblem(400, { title: 'Invalid', errors: { Mode: ['Mode is wrong.'] } })).toBe('Mode is wrong.')
+    expect(describeProblem(429, { detail: 'Too many.' })).toBe('Too many.')
+    expect(describeProblem(500, null)).toBe('Request failed (500)')
+  })
+})

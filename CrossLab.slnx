@@ -12,6 +12,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CrossLab.Api.IntegrationTests/CrossLab.Api.IntegrationTests.csproj" />
+    <Project Path="tests/CrossLab.E2E.Tests/CrossLab.E2E.Tests.csproj" />
     <Project Path="tests/CrossLab.UnitTests/CrossLab.UnitTests.csproj" />
   </Folder>
 </Solution>

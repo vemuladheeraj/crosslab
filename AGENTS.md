@@ -6,6 +6,7 @@ These instructions apply to every AI tool used on this repo (Claude Code, Codex,
 
 - Build: `dotnet build CrossLab.slnx` (warnings are errors)
 - Test: `dotnet test CrossLab.slnx`
+- Real-browser tests: `docker compose --profile e2e run --rm --build e2e`
 - Dashboard: `cd web/dashboard && npm run typecheck && npm test && npm run build`
 - New migration: `dotnet tool restore && dotnet ef migrations add <Name> -p src/ControlPlane/CrossLab.Infrastructure -s src/ControlPlane/CrossLab.Infrastructure -o Persistence/Migrations`
 - Local stack: `docker compose up -d postgres`, then run the API and agent with `dotnet run --project ...`

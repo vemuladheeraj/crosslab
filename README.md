@@ -4,18 +4,16 @@
 
 CrossLab does not reinvent browsers, emulators or WebDriver. It orchestrates proven tools (Selenium Grid, Playwright, Android Emulator, Appium) behind one control plane, one dashboard and one API.
 
-> **Status: Phase 1 (foundation).** The control plane, node registration, health checks and dashboard work. Browser and Android sessions are not implemented yet. See [the roadmap](docs/roadmap.md).
-
-![Dashboard](docs/images/dashboard-phase1.png)
+> **Status: Phase 2 (desktop browsers).** Isolated Chrome and Firefox sessions, manual live view, Selenium from C#, and evidence collection work for trusted local use. It has no user accounts yet. [What was tested](docs/status.md) · [Roadmap](docs/roadmap.md)
 
 ## What works today
 
-- **Control plane API** (ASP.NET Core, .NET 10) with PostgreSQL via EF Core and automatic migrations
-- **Node agent** (.NET Worker) that registers a machine, stores its credentials locally and sends heartbeats; runs as a console app, a Windows Service or a Linux container
-- **Liveness tracking**: nodes that stop sending heartbeats are marked offline
-- **Health endpoints**: `/health/live` and `/health/ready` (database)
-- **Dashboard** (React, TypeScript, Tailwind) showing control plane health and execution nodes
-- **Docker Compose** stack, CI on Windows and Linux
+- **Browser sessions**: one hardened Selenium container and network per session, removed on stop, failure or expiry
+- **Manual testing** in the dashboard through a live, interactive view
+- **Selenium tests** against `/wd/hub` with per-session credentials ([C# example](docs/selenium-csharp.md))
+- **Evidence**: screenshots, browser console log, container log, session history
+- **Nodes**: registration, heartbeats, capability discovery and capacity-aware allocation
+- **Control plane** (ASP.NET Core, .NET 10, PostgreSQL) and **dashboard** (React, TypeScript, Tailwind)
 
 ## Repository layout
 
@@ -23,16 +21,17 @@ CrossLab does not reinvent browsers, emulators or WebDriver. It orchestrates pro
 src/
   ControlPlane/
     CrossLab.Api/             HTTP endpoints, hosting, background jobs
-    CrossLab.Application/     Use cases (NodeService), options, abstractions
-    CrossLab.Domain/          Entities and rules (ExecutionNode)
+    CrossLab.Application/     Use cases (nodes, sessions, scheduling), options, abstractions
+    CrossLab.Domain/          Entities and rules (ExecutionNode, BrowserSession)
     CrossLab.Infrastructure/  EF Core DbContext, migrations, repositories
     CrossLab.Contracts/       DTOs and routes shared with the node agent and clients
   NodeAgent/
-    CrossLab.NodeAgent/       Worker service that runs on each execution node
+    CrossLab.NodeAgent/       Runs on each execution node: browser containers and gateway
 web/dashboard/                React + TypeScript + Tailwind dashboard (Vite)
 tests/
   CrossLab.UnitTests/               Domain and application tests
   CrossLab.Api.IntegrationTests/    In-process API tests
+  CrossLab.E2E.Tests/               Real-browser tests (need a running stack)
 deploy/docker/                Dockerfiles and nginx config
 docs/                         Architecture, decisions, setup guides
 scripts/                      Developer scripts (Windows environment check)
@@ -42,35 +41,33 @@ See [docs/architecture.md](docs/architecture.md) for how the pieces fit together
 
 ## Quick start (Windows, PowerShell)
 
-Prerequisites: .NET 10 SDK, Node.js 22+, Docker Desktop (or a local PostgreSQL 16+). Run `scripts/verify-environment.ps1` to check your machine; [docs/development/windows-setup.md](docs/development/windows-setup.md) explains each item.
+You need Docker Desktop with Linux containers. Nothing else is required to run CrossLab.
 
 ```powershell
-# 1. Start PostgreSQL
+Copy-Item .env.example .env   # edit the secrets; set POSTGRES_PORT if 5432 is taken
+docker compose up -d --build
+```
+
+Open http://localhost:8080, go to **Environments** and start a session. The first session downloads a browser image of a few gigabytes ([pull it beforehand](docs/browser-runtime.md)).
+
+The node agent mounts the Docker socket to create browser containers; read [the Compose guide](docs/docker-compose.md) and [SECURITY.md](SECURITY.md) first.
+
+### Develop
+
+Prerequisites: .NET 10 SDK and Node.js 22+ ([Windows setup](docs/development/windows-setup.md)).
+
+```powershell
 docker compose up -d postgres
-
-# 2. Run the control plane API (http://localhost:5080). Migrations apply on startup in Development.
 dotnet run --project src/ControlPlane/CrossLab.Api
-
-# 3. In a second terminal: register this machine as an execution node
 dotnet run --project src/NodeAgent/CrossLab.NodeAgent
-
-# 4. In a third terminal: start the dashboard (http://localhost:5173)
-cd web/dashboard
-npm install
-npm run dev
+cd web/dashboard; npm install; npm run dev
 ```
 
-The same commands work on Linux and macOS.
+Run each `dotnet run` in its own terminal. The natively run agent is [not yet tested with browser sessions](docs/status.md).
 
-### Run everything in Docker
+### Guides
 
-```powershell
-Copy-Item .env.example .env     # then edit the secrets
-docker compose up -d --build                  # postgres + api + dashboard
-docker compose --profile agent up -d --build  # ...plus a Linux node agent container
-```
-
-Dashboard: http://localhost:8080 · API: http://localhost:5080
+[Manual testing](docs/manual-testing.md) · [Selenium from C#](docs/selenium-csharp.md) · [API](docs/api.md) · [Browser runtime](docs/browser-runtime.md) · [Docker Compose](docs/docker-compose.md) · [Linux node](docs/linux-node.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Configuration
 
@@ -86,24 +83,20 @@ Dashboard: http://localhost:8080 · API: http://localhost:5080
 | `Agent:NodeName` | Agent | machine name | Unique per node |
 | `Agent:Capabilities` | Agent | `[]` | Extra tags, e.g. `docker`, `android-emulator` |
 | `Agent:StateDirectory` | Agent | `%LOCALAPPDATA%\CrossLab\agent` | Holds the node id and secret |
+| `Sessions:PublicUrl` | API | `http://localhost:5080/` | Base of WebDriver URLs |
+| `Sessions:MaxActiveSessions` | API | `10` | |
+| `Sessions:QueueTimeoutSeconds` / `StartupTimeoutSeconds` | API | `120` / `600` | |
+| `Sessions:Environments` | API | Chrome, Firefox | Browser catalogue |
+| `Artifacts:Directory` / `RetentionDays` / `MaxSizeBytes` | API | `artifacts` / `7` / 10 MB | Evidence storage |
+| `AllowedHosts` | API | `localhost;127.0.0.1;[::1]` | Other host names are refused |
+
+Browser runtime settings of the agent are in [docs/browser-runtime.md](docs/browser-runtime.md).
 
 Any setting can be overridden with environment variables using `__`, e.g. `Nodes__RegistrationToken`, or with `dotnet user-secrets`.
 
-## API (v1)
+## API
 
-| Method | Route | Auth | Purpose |
-|---|---|---|---|
-| GET | `/health/live` | none | Process is up |
-| GET | `/health/ready` | none | Database reachable |
-| GET | `/api/v1/system/info` | none | Name, version, environment |
-| GET | `/api/v1/nodes` | none* | List nodes |
-| GET | `/api/v1/nodes/{id}` | none* | One node |
-| POST | `/api/v1/nodes/register` | `X-CrossLab-Registration-Token` | Register or re-register a node; returns a node secret once |
-| POST | `/api/v1/nodes/{id}/heartbeat` | `Authorization: Bearer <node secret>` | Liveness report |
-
-\* User authentication arrives in a later phase. Until then, keep the API on a trusted network. See [SECURITY.md](SECURITY.md).
-
-The OpenAPI document is served at `/openapi/v1.json` in Development.
+See [docs/api.md](docs/api.md). The OpenAPI document is served at `/openapi/v1.json` in Development.
 
 ## Development
 
@@ -111,6 +104,7 @@ The OpenAPI document is served at `/openapi/v1.json` in Development.
 dotnet build CrossLab.slnx
 dotnet test CrossLab.slnx
 cd web/dashboard; npm test; npm run build
+docker compose --profile e2e run --rm --build e2e   # real browsers
 ```
 
 Adding a database change:

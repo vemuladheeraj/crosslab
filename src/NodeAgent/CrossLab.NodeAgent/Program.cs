@@ -1,10 +1,18 @@
 using CrossLab.NodeAgent;
 using CrossLab.NodeAgent.ControlPlane;
+using CrossLab.NodeAgent.Gateway;
 using CrossLab.NodeAgent.Host;
+using CrossLab.NodeAgent.Runtime;
+using CrossLab.NodeAgent.Sessions;
 using CrossLab.NodeAgent.State;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null,
+});
 
 // Lets the agent run as a Windows Service (no-op when started from a console or on Linux).
 builder.Services.AddWindowsService(o => o.ServiceName = "CrossLab Node Agent");
@@ -13,15 +21,38 @@ builder.Services.AddOptions<AgentOptions>()
     .Bind(builder.Configuration.GetSection(AgentOptions.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
+builder.Services.AddOptions<RuntimeOptions>()
+    .Bind(builder.Configuration.GetSection(RuntimeOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddOptions<GatewayOptions>()
+    .Bind(builder.Configuration.GetSection(GatewayOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
+builder.WebHost.UseUrls(
+    builder.Configuration[$"{GatewayOptions.SectionName}:{nameof(GatewayOptions.ListenUrl)}"] ?? new GatewayOptions().ListenUrl);
+
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AgentStateStore>();
+builder.Services.AddSingleton<AgentIdentity>();
 builder.Services.AddSingleton<HostInfoProvider>();
+builder.Services.AddSingleton<IDockerCli, DockerCli>();
+builder.Services.AddSingleton<IBrowserRuntime, DockerBrowserRuntime>();
+builder.Services.AddSingleton<RuntimeCapabilities>();
+builder.Services.AddSingleton<SessionSupervisor>();
+builder.Services.AddHttpClient<IBrowserProbe, BrowserProbe>(http => http.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddHttpClient<ControlPlaneClient>((sp, http) =>
 {
     var url = sp.GetRequiredService<IOptions<AgentOptions>>().Value.ControlPlaneUrl!;
     http.BaseAddress = url.AbsoluteUri.EndsWith('/') ? url : new Uri(url.AbsoluteUri + "/");
     http.Timeout = TimeSpan.FromSeconds(15);
 });
+builder.Services.AddHttpForwarder();
 builder.Services.AddHostedService<AgentWorker>();
+builder.Services.AddHostedService<SessionSyncWorker>();
 
-await builder.Build().RunAsync();
+var app = builder.Build();
+app.UseWebSockets();
+app.MapSessionGateway();
+await app.RunAsync();

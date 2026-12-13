@@ -1,0 +1,258 @@
+using CrossLab.Application.Abstractions;
+using CrossLab.Application.Nodes;
+using CrossLab.Contracts;
+using CrossLab.Contracts.Sessions;
+using CrossLab.Domain.Sessions;
+using Microsoft.Extensions.Options;
+
+namespace CrossLab.Application.Sessions;
+
+public sealed record CreateSessionResult(CreateSessionResponse? Response, Dictionary<string, string[]>? Errors, bool LimitReached = false);
+
+/// <summary>Use cases behind the public session API.</summary>
+public sealed class SessionService(
+    ISessionRepository sessions,
+    INodeRepository nodes,
+    INodeGateway gateway,
+    ArtifactService artifacts,
+    IOptions<SessionOptions> options,
+    TimeProvider clock)
+{
+    private const double MinCpu = 0.5;
+    private const double MaxCpu = 8;
+    private const int MinMemoryMb = 1024;
+    private const int MaxMemoryMb = 16 * 1024;
+
+    private readonly SessionOptions _options = options.Value;
+
+    public async Task<IReadOnlyList<EnvironmentDto>> ListEnvironmentsAsync(CancellationToken cancellationToken)
+    {
+        var all = await nodes.ListAsync(cancellationToken).ConfigureAwait(false);
+        return _options.Environments
+            .OrderBy(e => e.Key, StringComparer.Ordinal)
+            .Select(e =>
+            {
+                var env = e.Value;
+                var compatible = all.Count(n => SessionScheduler.IsCompatible(n, env.Browser, env.Cpu, env.MemoryMb));
+                return new EnvironmentDto(
+                    e.Key, env.DisplayName, env.Browser, env.Version, env.Image,
+                    [nameof(SessionMode.Manual), nameof(SessionMode.Automated)],
+                    Vnc: true, WebDriver: true, env.Cpu, env.MemoryMb,
+                    [SessionScheduler.CapabilityFor(env.Browser)],
+                    compatible > 0, compatible);
+            })
+            .ToList();
+    }
+
+    public async Task<CreateSessionResult> CreateAsync(CreateSessionRequest? request, CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (request is null)
+        {
+            errors["body"] = ["Request body is required."];
+            return new CreateSessionResult(null, errors);
+        }
+
+        if (!_options.Environments.TryGetValue(request.EnvironmentId ?? string.Empty, out var env))
+        {
+            errors[nameof(request.EnvironmentId)] = ["Unknown environment."];
+        }
+
+        if (!Enum.TryParse<SessionMode>(request.Mode, ignoreCase: true, out var mode) || !Enum.IsDefined(mode))
+        {
+            errors[nameof(request.Mode)] = ["Mode must be Manual or Automated."];
+        }
+
+        var timeout = request.TimeoutMinutes ?? _options.DefaultTimeoutMinutes;
+        if (timeout < 1 || timeout > _options.MaxTimeoutMinutes)
+        {
+            errors[nameof(request.TimeoutMinutes)] = [$"Timeout must be between 1 and {_options.MaxTimeoutMinutes} minutes."];
+        }
+
+        if (request.Cpu is { } cpu && !(cpu >= MinCpu && cpu <= MaxCpu))
+        {
+            errors[nameof(request.Cpu)] = [$"CPU must be between {MinCpu} and {MaxCpu}."];
+        }
+
+        if (request.MemoryMb is < MinMemoryMb or > MaxMemoryMb)
+        {
+            errors[nameof(request.MemoryMb)] = [$"Memory must be between {MinMemoryMb} and {MaxMemoryMb} MB."];
+        }
+
+        if (errors.Count > 0 || env is null)
+        {
+            return new CreateSessionResult(null, errors);
+        }
+
+        var open = await sessions.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+        if (open.Count(s => !s.IsTerminal) >= _options.MaxActiveSessions)
+        {
+            return new CreateSessionResult(null, null, LimitReached: true);
+        }
+
+        var now = clock.GetUtcNow();
+        var token = NodeSecrets.Generate();
+        var session = BrowserSession.Create(
+            request.EnvironmentId!.ToLowerInvariant(), env.Browser, env.Version, env.Image, mode,
+            request.Cpu ?? env.Cpu, request.MemoryMb ?? env.MemoryMb, timeout,
+            NodeSecrets.Hash(token), NodeSecrets.Generate(), now);
+        sessions.Add(session);
+        sessions.RecordState(session, now, "Session requested.");
+        session.Enqueue(now);
+        // Events are listed by time: keep "queued" after "requested".
+        sessions.RecordState(session, now.AddMicroseconds(1));
+        await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // Credentials go in the user-info part so that standard Selenium clients send them as Basic auth.
+        var url = new UriBuilder(new Uri(_options.PublicUrl, ApiRoutes.WebDriver))
+        {
+            UserName = session.Id.ToString("N"),
+            Password = token,
+        };
+        return new CreateSessionResult(new CreateSessionResponse(session.ToDto(null), token, url.Uri.AbsoluteUri), null);
+    }
+
+    public async Task<IReadOnlyList<SessionDto>> ListAsync(CancellationToken cancellationToken)
+    {
+        var list = await sessions.ListAsync(200, cancellationToken).ConfigureAwait(false);
+        var names = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(n => n.Id, n => n.Name);
+        return list.Select(s => s.ToDto(s.NodeId is { } id ? names.GetValueOrDefault(id) : null)).ToList();
+    }
+
+    public async Task<SessionDto?> GetAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var session = await sessions.FindAsync(id, cancellationToken).ConfigureAwait(false);
+        return session is null ? null : await ToDtoAsync(session, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<SessionEventDto>?> ListEventsAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (await sessions.FindAsync(id, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return null;
+        }
+
+        var events = await sessions.ListEventsAsync(id, cancellationToken).ConfigureAwait(false);
+        return events.Select(e => new SessionEventDto(e.At, e.Type, e.Message)).ToList();
+    }
+
+    /// <summary>Idempotent: stopping a finished or already stopping session returns it unchanged.</summary>
+    public async Task<SessionDto?> StopAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var session = await UpdateAsync(
+            id,
+            (s, now) =>
+            {
+                if (s.RequestStop(now))
+                {
+                    sessions.RecordState(s, now, "Stop requested.");
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+        return session is null ? null : await ToDtoAsync(session, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Records that a test client created its WebDriver session.</summary>
+    public Task AttachWebDriverSessionAsync(Guid id, string webDriverSessionId, CancellationToken cancellationToken) =>
+        UpdateAsync(
+            id,
+            (s, now) =>
+            {
+                if (s.State == SessionState.Ready)
+                {
+                    s.MarkRunning(now);
+                    sessions.RecordState(s, now, "Test client connected.");
+                }
+
+                if (!s.IsTerminal)
+                {
+                    s.AttachWebDriverSession(webDriverSessionId);
+                }
+            },
+            cancellationToken);
+
+    public async Task<BrowserSession?> FindForClientAsync(Guid id, string token, CancellationToken cancellationToken)
+    {
+        var session = await sessions.FindAsync(id, cancellationToken).ConfigureAwait(false);
+        return session is not null && NodeSecrets.Verify(token, session.AccessTokenHash) ? session : null;
+    }
+
+    /// <returns>The gateway of a session that currently has a ready browser, else null.</returns>
+    public async Task<GatewayTarget?> FindLiveTargetAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var session = await sessions.FindAsync(id, cancellationToken).ConfigureAwait(false);
+        if (session is not { State: SessionState.Ready or SessionState.Running, NodeId: { } nodeId })
+        {
+            return null;
+        }
+
+        var node = await nodes.FindByIdAsync(nodeId, cancellationToken).ConfigureAwait(false);
+        return SessionMapping.GatewayTargetFor(session, node);
+    }
+
+    /// <summary>Marks a manual session as in use once somebody watches it.</summary>
+    public Task MarkViewedAsync(Guid id, CancellationToken cancellationToken) =>
+        UpdateAsync(
+            id,
+            (s, now) =>
+            {
+                if (s is { State: SessionState.Ready, Mode: SessionMode.Manual })
+                {
+                    s.MarkRunning(now);
+                    sessions.RecordState(s, now, "Viewer connected.");
+                }
+            },
+            cancellationToken);
+
+    public async Task<ArtifactDto?> CaptureScreenshotAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var target = await FindLiveTargetAsync(id, cancellationToken).ConfigureAwait(false);
+        var session = await sessions.FindAsync(id, cancellationToken).ConfigureAwait(false);
+        if (target is null || session?.WebDriverSessionId is not { } wd)
+        {
+            return null;
+        }
+
+        var png = await gateway.CaptureScreenshotAsync(target, wd, cancellationToken).ConfigureAwait(false);
+        if (png is null
+            || await artifacts.AddAsync(id, ArtifactKind.Screenshot, png, cancellationToken).ConfigureAwait(false) is not { } artifact)
+        {
+            return null;
+        }
+
+        sessions.AddEvent(SessionEvent.Create(id, "Screenshot", "Screenshot captured.", clock.GetUtcNow()));
+        await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return ArtifactService.ToDto(artifact);
+    }
+
+    private async Task<SessionDto> ToDtoAsync(BrowserSession session, CancellationToken cancellationToken)
+    {
+        var node = session.NodeId is { } id
+            ? await nodes.FindByIdAsync(id, cancellationToken).ConfigureAwait(false)
+            : null;
+        return session.ToDto(node?.Name);
+    }
+
+    private async Task<BrowserSession?> UpdateAsync(Guid id, Action<BrowserSession, DateTimeOffset> change, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var session = await sessions.FindAsync(id, cancellationToken).ConfigureAwait(false);
+            if (session is null)
+            {
+                return null;
+            }
+
+            change(session, clock.GetUtcNow());
+            try
+            {
+                await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                return session;
+            }
+            catch (ConcurrencyConflictException) when (attempt < 4)
+            {
+                sessions.Reset();
+            }
+        }
+    }
+}

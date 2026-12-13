@@ -1,4 +1,5 @@
 using CrossLab.Application.Nodes;
+using CrossLab.Application.Sessions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,7 +14,25 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.SectionName))
+            .ValidateDataAnnotations()
+            .Validate(
+                o => o.Environments.Values.All(e => e.Browser.Length > 0
+                    && e.Image.Contains(':', StringComparison.Ordinal)
+                    && !e.Image.EndsWith(":latest", StringComparison.Ordinal)),
+                "Every environment needs a browser name and a pinned image tag (not 'latest').")
+            .ValidateOnStart();
+        services.AddOptions<ArtifactOptions>()
+            .Bind(configuration.GetSection(ArtifactOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddSingleton(TimeProvider.System);
+        services.AddScoped<ArtifactService>();
+        services.AddScoped<SessionService>();
+        services.AddScoped<SessionCoordinator>();
+        services.AddScoped<NodeSessionSyncService>();
         services.AddScoped<NodeService>();
         return services;
     }

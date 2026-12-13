@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Nodes;
+using CrossLab.Contracts.Sessions;
 
 namespace CrossLab.NodeAgent.ControlPlane;
 
@@ -53,5 +54,19 @@ public sealed class ControlPlaneClient(HttpClient http)
 
         response.EnsureSuccessStatusCode();
         return (HeartbeatStatus.Accepted, await response.Content.ReadFromJsonAsync<NodeHeartbeatResponse>(ct).ConfigureAwait(false));
+    }
+
+    public async Task<NodeSyncResponse> SyncSessionsAsync(Guid nodeId, string nodeSecret, NodeSyncRequest request, CancellationToken ct)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, ApiRoutes.NodeSessionSync(nodeId))
+        {
+            Content = JsonContent.Create(request),
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", nodeSecret);
+
+        using var response = await http.SendAsync(message, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<NodeSyncResponse>(ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Empty sync response from control plane.");
     }
 }

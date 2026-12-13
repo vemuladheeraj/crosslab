@@ -1,4 +1,5 @@
 using CrossLab.Api.Endpoints;
+using CrossLab.Api.Gateway;
 using CrossLab.Api.Hosting;
 using CrossLab.Application;
 using CrossLab.Infrastructure;
@@ -9,6 +10,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddApplication(builder.Configuration);
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddHostedService<NodeLivenessMonitor>();
+builder.Services.AddHostedService<SessionCoordinatorService>();
+builder.Services.AddHttpForwarder();
+builder.Services.AddSingleton<GatewayForwarder>();
+builder.Services.AddSingleton<ViewerTickets>();
+builder.Services.AddHttpClient(nameof(WebDriverGateway), http => http.Timeout = TimeSpan.FromMinutes(2));
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 
@@ -30,6 +36,8 @@ if (app.Environment.IsDevelopment())
 app.MapHealthEndpoints();
 app.MapSystemEndpoints();
 app.MapNodeEndpoints();
+app.MapSessionEndpoints();
+app.MapWebDriverGateway();
 
 await app.RunAsync();
 

@@ -7,4 +7,5 @@ public sealed record NodeHostInfo(
     string AgentVersion,
     int CpuCount,
     long MemoryMb,
-    IReadOnlyCollection<string> Capabilities);
+    IReadOnlyCollection<string> Capabilities,
+    string? GatewayUrl = null);

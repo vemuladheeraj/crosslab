@@ -1,4 +1,6 @@
 using CrossLab.Application.Abstractions;
+using CrossLab.Infrastructure.Artifacts;
+using CrossLab.Infrastructure.Gateway;
 using CrossLab.Infrastructure.Persistence;
 using CrossLab.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +25,9 @@ public static class DependencyInjection
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history")));
 
         services.AddScoped<INodeRepository, NodeRepository>();
+        services.AddScoped<ISessionRepository, SessionRepository>();
+        services.AddSingleton<IArtifactStore, LocalArtifactStore>();
+        services.AddHttpClient<INodeGateway, HttpNodeGateway>(http => http.Timeout = TimeSpan.FromSeconds(20));
 
         services.AddHealthChecks()
             .AddDbContextCheck<CrossLabDbContext>("database", tags: [ReadinessTag]);

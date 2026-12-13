@@ -1,0 +1,132 @@
+using System.Text;
+using CrossLab.Application.Abstractions;
+using CrossLab.Application.Nodes;
+using CrossLab.Contracts.Sessions;
+using CrossLab.Domain.Sessions;
+using Microsoft.Extensions.Options;
+
+namespace CrossLab.Application.Sessions;
+
+public sealed record SyncResult(HeartbeatOutcome Outcome, NodeSyncResponse? Response);
+
+/// <summary>Applies what a node reports and tells it which containers should exist.</summary>
+public sealed class NodeSessionSyncService(
+    ISessionRepository sessions,
+    INodeRepository nodes,
+    ArtifactService artifacts,
+    IOptions<SessionOptions> options,
+    TimeProvider clock)
+{
+    private const int MaxReports = 100;
+
+    public async Task<SyncResult> SyncAsync(Guid nodeId, string? secret, NodeSyncRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var node = await nodes.FindByIdAsync(nodeId, cancellationToken).ConfigureAwait(false);
+        if (node is null)
+        {
+            return new SyncResult(HeartbeatOutcome.UnknownNode, null);
+        }
+
+        if (!NodeSecrets.Verify(secret ?? string.Empty, node.SecretHash))
+        {
+            return new SyncResult(HeartbeatOutcome.InvalidSecret, null);
+        }
+
+        foreach (var report in (request.Reports ?? []).Take(MaxReports))
+        {
+            await ApplyAsync(nodeId, report, cancellationToken).ConfigureAwait(false);
+        }
+
+        var open = await sessions.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+        var assignments = new List<SessionAssignment>();
+        foreach (var session in open.Where(s => s.NodeId == nodeId))
+        {
+            if (session.State == SessionState.Allocating)
+            {
+                var now = clock.GetUtcNow();
+                session.MarkStarting(now);
+                sessions.RecordState(session, now, $"Node '{node.Name}' is starting the browser.");
+            }
+
+            var remove = session.IsTerminal || session.State == SessionState.CollectingEvidence;
+            assignments.Add(new SessionAssignment(
+                session.Id,
+                remove ? SessionActions.Remove : SessionActions.Run,
+                session.State is SessionState.Ready or SessionState.Running or SessionState.Stopping,
+                session.Browser,
+                session.Image,
+                session.Mode.ToString(),
+                session.CpuLimit,
+                session.MemoryMb,
+                session.ExpiresAt,
+                remove ? null : session.RuntimeSecret));
+        }
+
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+        return new SyncResult(HeartbeatOutcome.Accepted, new NodeSyncResponse(assignments, options.Value.SyncIntervalSeconds));
+    }
+
+    private async Task ApplyAsync(Guid nodeId, SessionReport report, CancellationToken cancellationToken)
+    {
+        var session = await sessions.FindAsync(report.SessionId, cancellationToken).ConfigureAwait(false);
+        if (session is null || session.NodeId != nodeId)
+        {
+            return;
+        }
+
+        var now = clock.GetUtcNow();
+        var before = session.State;
+        switch (report.Phase)
+        {
+            case SessionPhases.Starting when !session.IsTerminal:
+                sessions.AddEvent(SessionEvent.Create(session.Id, "Provisioning", report.Message ?? "Provisioning.", now));
+                break;
+            case SessionPhases.Ready when session.State == SessionState.Starting:
+                session.MarkReady(report.WebDriverSessionId, now);
+                break;
+            case SessionPhases.Failed when !session.IsTerminal:
+                session.Fail(report.Message ?? "The node reported a runtime error.", now);
+                break;
+            case SessionPhases.Removed:
+                if (!string.IsNullOrEmpty(report.ContainerLog) && session.Cleanup == CleanupState.Pending)
+                {
+                    await artifacts.AddAsync(
+                        session.Id, ArtifactKind.ContainerLog, Encoding.UTF8.GetBytes(report.ContainerLog), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                if (session.State == SessionState.CollectingEvidence)
+                {
+                    session.Complete(now);
+                }
+                else if (!session.IsTerminal)
+                {
+                    session.Fail("The node removed the browser unexpectedly.", now);
+                }
+
+                session.ConfirmCleanup();
+                break;
+        }
+
+        if (session.State != before)
+        {
+            sessions.RecordState(session, now);
+        }
+
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SaveAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            // The node repeats its view on the next sync and reconciliation converges.
+            sessions.Reset();
+        }
+    }
+}

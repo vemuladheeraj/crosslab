@@ -62,7 +62,7 @@ internal static class NodeEndpoints
         };
     }
 
-    private static string? ReadBearerToken(HttpContext http)
+    internal static string? ReadBearerToken(HttpContext http)
     {
         const string prefix = "Bearer ";
         var header = http.Request.Headers.Authorization.ToString();

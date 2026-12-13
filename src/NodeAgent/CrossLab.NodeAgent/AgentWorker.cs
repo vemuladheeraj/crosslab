@@ -10,6 +10,7 @@ internal sealed partial class AgentWorker(
     ControlPlaneClient controlPlane,
     AgentStateStore stateStore,
     HostInfoProvider host,
+    AgentIdentity identity,
     IOptions<AgentOptions> options,
     ILogger<AgentWorker> logger) : BackgroundService
 {
@@ -27,6 +28,7 @@ internal sealed partial class AgentWorker(
             try
             {
                 state ??= await LoadOrRegisterAsync(stoppingToken).ConfigureAwait(false);
+                identity.Current = state;
 
                 var (status, response) = await controlPlane
                     .HeartbeatAsync(state.NodeId, state.NodeSecret, host.BuildHeartbeat(), stoppingToken)
@@ -37,6 +39,7 @@ internal sealed partial class AgentWorker(
                     LogCredentialsRejected(state.NodeId);
                     stateStore.Clear();
                     state = null;
+                    identity.Current = null;
                     continue;
                 }
 

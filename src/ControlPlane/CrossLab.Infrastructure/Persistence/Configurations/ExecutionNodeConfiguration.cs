@@ -19,6 +19,7 @@ internal sealed class ExecutionNodeConfiguration : IEntityTypeConfiguration<Exec
         builder.Property(n => n.CpuCount).HasColumnName("cpu_count");
         builder.Property(n => n.MemoryMb).HasColumnName("memory_mb");
         builder.Property(n => n.Capabilities).HasColumnName("capabilities");
+        builder.Property(n => n.GatewayUrl).HasColumnName("gateway_url").HasMaxLength(512);
         builder.Property(n => n.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(16);
         builder.HasIndex(n => n.Status);
         builder.Property(n => n.SecretHash).HasColumnName("secret_hash").HasMaxLength(128).IsRequired();

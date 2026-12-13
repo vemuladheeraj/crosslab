@@ -6,6 +6,15 @@ updates:
     groups:
       microsoft:
         patterns: ["Microsoft.*", "Npgsql.*"]
+    ignore:
+      # CrossLab stays on .NET 10 (LTS). Major bumps of these packages target a newer .NET
+      # and must be a deliberate upgrade, not an automated PR.
+      - dependency-name: "Microsoft.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /web/dashboard
     schedule: { interval: weekly }

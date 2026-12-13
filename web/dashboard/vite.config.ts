@@ -11,7 +11,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': apiTarget,
+      // ws: the live browser viewer is a WebSocket under /api.
+      '/api': { target: apiTarget, ws: true },
+      '/wd': apiTarget,
       '/health': apiTarget,
     },
   },

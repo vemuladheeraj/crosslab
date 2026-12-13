@@ -24,6 +24,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -41,11 +42,13 @@ jobs:
   migrations:
     name: EF migrations up to date
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+      - run: dotnet restore CrossLab.slnx
       - run: dotnet tool restore
       - name: Fail if the model has changes without a migration
         run: dotnet ef migrations has-pending-model-changes -p src/ControlPlane/CrossLab.Infrastructure -s src/ControlPlane/CrossLab.Infrastructure
@@ -53,6 +56,7 @@ jobs:
   dashboard:
     name: Dashboard
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web/dashboard
@@ -71,6 +75,7 @@ jobs:
   docker:
     name: Docker images
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [backend, dashboard]
     steps:
       - uses: actions/checkout@v4

@@ -1,0 +1,37 @@
+using CrossLab.Api.Endpoints;
+using CrossLab.Api.Hosting;
+using CrossLab.Application;
+using CrossLab.Infrastructure;
+using CrossLab.Infrastructure.Persistence;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddApplication(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddHostedService<NodeLivenessMonitor>();
+builder.Services.AddProblemDetails();
+builder.Services.AddOpenApi();
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+if (app.Configuration.GetValue("Database:MigrateOnStartup", defaultValue: false))
+{
+    await app.Services.InitializeDatabaseAsync();
+}
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+app.MapHealthEndpoints();
+app.MapSystemEndpoints();
+app.MapNodeEndpoints();
+
+await app.RunAsync();
+
+/// <summary>Entry point marker for integration tests (WebApplicationFactory).</summary>
+public partial class Program;

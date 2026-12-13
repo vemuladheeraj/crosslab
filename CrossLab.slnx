@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/ControlPlane/">
+    <Project Path="src/ControlPlane/CrossLab.Api/CrossLab.Api.csproj" />
+    <Project Path="src/ControlPlane/CrossLab.Application/CrossLab.Application.csproj" />
+    <Project Path="src/ControlPlane/CrossLab.Contracts/CrossLab.Contracts.csproj" />
+    <Project Path="src/ControlPlane/CrossLab.Domain/CrossLab.Domain.csproj" />
+    <Project Path="src/ControlPlane/CrossLab.Infrastructure/CrossLab.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/NodeAgent/">
+    <Project Path="src/NodeAgent/CrossLab.NodeAgent/CrossLab.NodeAgent.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CrossLab.Api.IntegrationTests/CrossLab.Api.IntegrationTests.csproj" />
+    <Project Path="tests/CrossLab.UnitTests/CrossLab.UnitTests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,10 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "db: start", "type": "shell", "command": "docker compose up -d postgres", "problemMatcher": [] },
+    { "label": "api: run", "type": "shell", "command": "dotnet run --project src/ControlPlane/CrossLab.Api", "isBackground": true, "problemMatcher": [] },
+    { "label": "agent: run", "type": "shell", "command": "dotnet run --project src/NodeAgent/CrossLab.NodeAgent", "isBackground": true, "problemMatcher": [] },
+    { "label": "dashboard: dev", "type": "shell", "command": "npm run dev", "options": { "cwd": "${workspaceFolder}/web/dashboard" }, "isBackground": true, "problemMatcher": [] },
+    { "label": "test: all", "type": "shell", "command": "dotnet test CrossLab.slnx", "group": "test", "problemMatcher": "$msCompile" }
+  ]
+}

@@ -1,0 +1,18 @@
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+// In development the dashboard proxies API calls to the control plane,
+// so the browser only ever talks to one origin (no CORS setup needed).
+const apiTarget = process.env.CROSSLAB_API_URL ?? 'http://localhost:5080'
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': apiTarget,
+      '/health': apiTarget,
+    },
+  },
+})

@@ -1,15 +1,50 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import type { PollState } from '../lib/usePolling'
 
-export const buttonClass =
-  'inline-flex items-center rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40'
-export const secondaryButtonClass =
-  'inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40'
-export const cardClass = 'rounded-xl border border-slate-200 bg-white shadow-sm'
+export const buttonClass = 'btn btn-primary'
+export const secondaryButtonClass = 'btn'
+export const fieldClass = 'field'
+
+/** Page title row. `title` also names the browser tab. */
+export function PageHeader({
+  title,
+  back,
+  status,
+  children,
+  actions,
+}: {
+  title: string
+  back?: { href: string; label: string }
+  status?: ReactNode
+  children?: ReactNode
+  actions?: ReactNode
+}) {
+  useEffect(() => {
+    document.title = `${title} - CrossLab`
+  }, [title])
+
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+      <div className="min-w-0">
+        {back && (
+          <a href={back.href} className="link mb-2 inline-block text-ink-soft">
+            {back.label}
+          </a>
+        )}
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance break-words">{title}</h1>
+          {status}
+        </div>
+        {children && <div className="mt-1 text-ink-soft">{children}</div>}
+      </div>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </header>
+  )
+}
 
 export function ErrorBox({ children }: { children: ReactNode }) {
   return (
-    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+    <div role="alert" className="rounded border border-bad px-4 py-3 text-bad">
       {children}
     </div>
   )
@@ -17,22 +52,36 @@ export function ErrorBox({ children }: { children: ReactNode }) {
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
-      <p className="font-medium text-slate-800">{title}</p>
-      {children && <div className="mt-2 text-sm text-slate-500">{children}</div>}
+    <div className="border-y border-line py-10">
+      <p className="text-base font-medium">{title}</p>
+      {children && <div className="mt-1 max-w-prose text-ink-soft">{children}</div>}
     </div>
   )
 }
 
 export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+    <section className="min-w-0 space-y-4">
+      <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-base font-semibold">{title}</h2>
         {aside}
       </div>
       {children}
     </section>
+  )
+}
+
+/** Label and value pairs, one per line. */
+export function Facts({ items }: { items: [label: string, value: ReactNode][] }) {
+  return (
+    <dl className="divide-y divide-line border-y border-line">
+      {items.map(([label, value]) => (
+        <div key={label} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 py-2">
+          <dt className="text-ink-soft">{label}</dt>
+          <dd className="break-words tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
@@ -42,7 +91,9 @@ export function Polled<T>({ state, children }: { state: PollState<T>; children: 
     return state.error ? (
       <ErrorBox>Could not reach the control plane: {state.error}</ErrorBox>
     ) : (
-      <div className="h-24 animate-pulse rounded-xl bg-slate-200/60" />
+      <p className="py-6 text-ink-soft" role="status">
+        Loading…
+      </p>
     )
   }
   return (

@@ -34,7 +34,7 @@ CrossLab is an open-source, self-hosted browser and device testing platform. It 
 ### Phase 2 Gaps Finished
 - **Microsoft Edge** environment (`selenium/standalone-edge:4.55.0-20261212`) and `MicrosoftEdge` / `ms:edgeOptions` probe support
 - **Final evidence on timeout**: `SessionCoordinator` now captures metadata, final screenshot, and browser console log when a live session expires on an online node
-- **Node draining**: `POST /api/v1/nodes/{id}/drain` and `/undrain`, plus Drain/Resume buttons in the dashboard (`NodesTable.tsx`)
+- **Node draining**: `POST /api/v1/nodes/{id}/drain` and `/undrain`, plus Drain/Resume buttons in the dashboard (`NodeList.tsx`)
 - **Artifact retention unit tests**: verified `ArtifactService.ApplyRetentionAsync` removes expired artifacts cleanly
 
 ### Phase 3 — Playwright & Evidence

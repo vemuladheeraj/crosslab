@@ -5,6 +5,12 @@ import { secondaryButtonClass } from './ui'
 
 type Status = 'connecting' | 'connected' | 'disconnected'
 
+const statusText: Record<Status, string> = {
+  connecting: 'Connecting to the browser…',
+  connected: 'Live. Your clicks and typing go to this browser.',
+  disconnected: 'The live view is disconnected.',
+}
+
 /** Live, interactive view of the remote browser over the control plane's viewer gateway. */
 export function BrowserViewer({ sessionId }: { sessionId: string }) {
   const screen = useRef<HTMLDivElement>(null)
@@ -45,16 +51,18 @@ export function BrowserViewer({ sessionId }: { sessionId: string }) {
   }, [sessionId, attempt])
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-xs text-slate-500">
-        <span>Viewer {error ? `error: ${error}` : status}</span>
+    <div>
+      <div ref={screen} className="aspect-video w-full overflow-hidden rounded bg-rail" />
+      <div className="mt-2 flex min-h-9 items-center justify-between gap-3">
+        <span className={error ? 'text-bad' : 'text-ink-soft'} role="status">
+          {error ? `Live view failed: ${error}` : statusText[status]}
+        </span>
         {status === 'disconnected' && (
           <button type="button" className={secondaryButtonClass} onClick={() => setAttempt((a) => a + 1)}>
             Reconnect
           </button>
         )}
       </div>
-      <div ref={screen} className="aspect-video w-full overflow-hidden rounded-xl bg-slate-900" />
     </div>
   )
 }

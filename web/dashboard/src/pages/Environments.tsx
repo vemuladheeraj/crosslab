@@ -1,61 +1,87 @@
 import { api } from '../api/client'
+import type { EnvironmentDto } from '../api/types'
 import { StatusBadge } from '../components/StatusBadge'
-import { Empty, Polled, Section, buttonClass, cardClass } from '../components/ui'
+import { Empty, PageHeader, Polled, Section } from '../components/ui'
 import { formatMemory } from '../lib/format'
 import { usePolling } from '../lib/usePolling'
+
+const access = (e: EnvironmentDto) =>
+  [e.vnc && 'Live view', e.webDriver && 'WebDriver', e.engine === 'Playwright' && 'WebSocket'].filter(Boolean).join(', ')
 
 export function Environments() {
   const environments = usePolling(api.environments, 5000)
 
   return (
-    <Section title="Browser environments">
+    <>
+      <PageHeader title="Environments">The browsers your nodes can run. Each session gets its own container.</PageHeader>
       <Polled state={environments}>
         {(data) =>
           data.length === 0 ? (
             <Empty title="No environments are configured" />
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {data.map((e) => (
-                <article key={e.id} className={`space-y-3 p-4 ${cardClass}`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-semibold">{e.displayName}</h3>
-                    <StatusBadge status={e.available ? 'Available' : 'Unavailable'} />
-                  </div>
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                    <dt className="text-slate-500">Engine</dt>
-                    <dd>{e.engine}</dd>
-                    <dt className="text-slate-500">Version</dt>
-                    <dd>{e.browserVersion}</dd>
-                    <dt className="text-slate-500">Modes</dt>
-                    <dd>{e.modes.join(', ')}</dd>
-                    <dt className="text-slate-500">Access</dt>
-                    <dd>
-                      {[e.vnc && 'Live view', e.webDriver && 'WebDriver', e.engine === 'Playwright' && 'Playwright WS']
-                        .filter(Boolean)
-                        .join(', ')}
-                    </dd>
-                    <dt className="text-slate-500">Resources</dt>
-                    <dd>
-                      {e.cpu} CPU · {formatMemory(e.memoryMb)}
-                    </dd>
-                    <dt className="text-slate-500">Nodes</dt>
-                    <dd>{e.compatibleNodes} compatible</dd>
-                    <dt className="text-slate-500">Image</dt>
-                    <dd className="font-mono text-xs break-all">{e.image}</dd>
-                  </dl>
-                  {e.available ? (
-                    <a className={buttonClass} href={`#/new/${e.id}`}>
-                      New session
-                    </a>
-                  ) : (
-                    <p className="text-xs text-slate-500">No online node can run this browser.</p>
-                  )}
-                </article>
+            <>
+              {[...new Set(data.map((e) => e.engine))].map((engine) => (
+                <Section key={engine} title={engine}>
+                  <EnvironmentTable environments={data.filter((e) => e.engine === engine)} />
+                </Section>
               ))}
-            </div>
+            </>
           )
         }
       </Polled>
-    </Section>
+    </>
+  )
+}
+
+function EnvironmentTable({ environments }: { environments: EnvironmentDto[] }) {
+  return (
+    <table className="data-table table-fixed">
+      <thead>
+        <tr>
+          <th>Browser</th>
+          <th className="hidden w-48 md:table-cell">Access</th>
+          <th className="hidden w-32 lg:table-cell">Default size</th>
+          <th className="hidden w-32 sm:table-cell">Status</th>
+          <th className="w-28">
+            <span className="sr-only">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {environments.map((e) => (
+          <tr key={e.id}>
+            <td>
+              <div className="font-medium">
+                {e.displayName} <span className="font-normal text-ink-soft">{e.browserVersion}</span>
+              </div>
+              <div className="mt-0.5 font-mono text-xs break-all text-ink-soft">{e.image}</div>
+            </td>
+            <td className="hidden md:table-cell">
+              {access(e)}
+              <div className="text-ink-soft">{e.modes.join(' or ')}</div>
+            </td>
+            <td className="hidden lg:table-cell">
+              {e.cpu} CPUs
+              <div className="text-ink-soft">{formatMemory(e.memoryMb)}</div>
+            </td>
+            <td className="hidden sm:table-cell">
+              <StatusBadge status={e.available ? 'Available' : 'Unavailable'} />
+              <div className="text-ink-soft">
+                {e.compatibleNodes} {e.compatibleNodes === 1 ? 'node' : 'nodes'}
+              </div>
+            </td>
+            <td className="text-right">
+              {e.available ? (
+                <a className="link font-medium" href={`#/new/${e.id}`}>
+                  New session<span className="sr-only"> with {e.displayName}</span>
+                </a>
+              ) : (
+                <span className="text-ink-soft">No online node</span>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

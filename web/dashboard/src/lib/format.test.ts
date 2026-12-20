@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatMemory, formatRelative } from './format'
+import { formatBytes, formatMemory, formatRelative } from './format'
 
 describe('formatRelative', () => {
   const now = new Date('2026-12-13T10:00:00Z')
@@ -18,4 +18,14 @@ describe('formatRelative', () => {
 describe('formatMemory', () => {
   it('keeps small values in MB', () => expect(formatMemory(512)).toBe('512 MB'))
   it('converts to GB', () => expect(formatMemory(24000)).toBe('23.4 GB'))
+})
+
+describe('formatBytes', () => {
+  it.each([
+    [639, '639 B'],
+    [14112, '13.8 KB'],
+    [5242880, '5.0 MB'],
+  ])('%s -> %s', (bytes, expected) => {
+    expect(formatBytes(bytes)).toBe(expected)
+  })
 })

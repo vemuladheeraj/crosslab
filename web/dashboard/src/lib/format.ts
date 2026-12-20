@@ -15,3 +15,10 @@ export function formatMemory(mb: number): string {
   if (mb < 1024) return `${mb} MB`
   return `${(mb / 1024).toFixed(1)} GB`
 }
+
+/** 639 -> "639 B", 14112 -> "13.8 KB", 5242880 -> "5.0 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}

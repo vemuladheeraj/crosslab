@@ -1,10 +1,24 @@
 import { useCallback, useState } from 'react'
 import { api } from '../api/client'
 import { SessionsTable } from '../components/SessionsTable'
-import { Polled, Section, buttonClass, cardClass } from '../components/ui'
+import { Empty, PageHeader, Polled, buttonClass, fieldClass } from '../components/ui'
+import { browserName, humanize } from '../lib/labels'
 import { usePolling } from '../lib/usePolling'
 
-const selectClass = 'rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm'
+const engines = ['Selenium', 'Playwright', 'Android']
+const browsers = ['chrome', 'chromium', 'firefox', 'edge']
+const states = [
+  'Queued',
+  'Starting',
+  'Ready',
+  'Running',
+  'Completed',
+  'AllocationFailed',
+  'StartupFailed',
+  'ExecutionFailed',
+  'TimedOut',
+  'Cancelled',
+]
 
 export function Sessions() {
   const [state, setState] = useState('')
@@ -21,43 +35,81 @@ export function Sessions() {
     [state, engine, browser],
   )
   const sessions = usePolling(fetcher, 2000)
+  const filtered = Boolean(state || engine || browser)
+
+  const clear = () => {
+    setState('')
+    setEngine('')
+    setBrowser('')
+  }
 
   return (
-    <Section
-      title="Sessions"
-      aside={
-        <a className={buttonClass} href="#/new">
-          New session
-        </a>
-      }
-    >
-      <div className={`mb-4 flex flex-wrap items-center gap-3 p-3 ${cardClass}`}>
-        <select className={selectClass} value={engine} onChange={(e) => setEngine(e.target.value)} aria-label="Filter by engine">
-          <option value="">All engines</option>
-          <option value="Selenium">Selenium</option>
-          <option value="Playwright">Playwright</option>
-          <option value="Android">Android</option>
-        </select>
-        <select className={selectClass} value={browser} onChange={(e) => setBrowser(e.target.value)} aria-label="Filter by browser">
-          <option value="">All browsers</option>
-          <option value="chrome">Chrome</option>
-          <option value="chromium">Chromium</option>
-          <option value="firefox">Firefox</option>
-          <option value="edge">Edge</option>
-        </select>
-        <select className={selectClass} value={state} onChange={(e) => setState(e.target.value)} aria-label="Filter by state">
-          <option value="">All states</option>
-          <option value="Queued">Queued</option>
-          <option value="Starting">Starting</option>
-          <option value="Ready">Ready</option>
-          <option value="Running">Running</option>
-          <option value="Completed">Completed</option>
-          <option value="ExecutionFailed">ExecutionFailed</option>
-          <option value="TimedOut">TimedOut</option>
-          <option value="Cancelled">Cancelled</option>
-        </select>
+    <>
+      <PageHeader
+        title="Sessions"
+        actions={
+          <a className={buttonClass} href="#/new">
+            New session
+          </a>
+        }
+      >
+        Browsers and devices started on your nodes, newest first.
+      </PageHeader>
+
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 items-center gap-3 sm:flex">
+          <Filter label="engine" all="All engines" options={engines} value={engine} onChange={setEngine} />
+          <Filter label="browser" all="All browsers" options={browsers} name={browserName} value={browser} onChange={setBrowser} />
+          <Filter label="status" all="Any status" options={states} name={humanize} value={state} onChange={setState} />
+          {filtered && (
+            <button type="button" className="link justify-self-start sm:ml-1" onClick={clear}>
+              Clear filters
+            </button>
+          )}
+        </div>
+        <Polled state={sessions}>
+          {(data) =>
+            data.length > 0 ? (
+              <SessionsTable sessions={data} />
+            ) : filtered ? (
+              <Empty title="No sessions match these filters" />
+            ) : (
+              <Empty title="No sessions yet">
+                Start a browser from New session, or point a Selenium or Playwright test at this server.
+              </Empty>
+            )
+          }
+        </Polled>
       </div>
-      <Polled state={sessions}>{(data) => <SessionsTable sessions={data} />}</Polled>
-    </Section>
+    </>
+  )
+}
+
+function Filter({
+  label,
+  all,
+  options,
+  name = (option) => option,
+  value,
+  onChange,
+}: {
+  label: string
+  all: string
+  options: string[]
+  name?: (option: string) => string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="min-w-0 sm:w-44">
+      <select className={fieldClass} value={value} onChange={(e) => onChange(e.target.value)} aria-label={`Filter by ${label}`}>
+        <option value="">{all}</option>
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {name(o)}
+          </option>
+        ))}
+      </select>
+    </div>
   )
 }

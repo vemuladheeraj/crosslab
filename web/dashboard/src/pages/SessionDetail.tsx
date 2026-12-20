@@ -1,70 +1,64 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import type { CreateSessionResponse, SessionDto } from '../api/types'
+import type { ArtifactDto, CreateSessionResponse, SessionDto, SessionEventDto } from '../api/types'
 import { BrowserViewer } from '../components/BrowserViewer'
+import { FileList, Recording, Screenshots } from '../components/Evidence'
 import { StatusBadge } from '../components/StatusBadge'
-import { ErrorBox, Polled, Section, buttonClass, cardClass, secondaryButtonClass } from '../components/ui'
+import { ErrorBox, Facts, PageHeader, Polled, Section, secondaryButtonClass } from '../components/ui'
 import { formatMemory } from '../lib/format'
-import { canStop, formatDuration, isEnded, isLive, isPending, sessionTitle } from '../lib/sessions'
+import { humanize } from '../lib/labels'
+import { canStop, formatDuration, isEnded, isLive, isPending, sessionName, sessionTitle } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
 
 export function SessionDetail({ id, created }: { id: string; created?: CreateSessionResponse }) {
   const session = usePolling(useCallback((signal: AbortSignal) => api.session(id, signal), [id]), 1500)
   const events = usePolling(useCallback((signal: AbortSignal) => api.sessionEvents(id, signal), [id]), 2000)
   const artifacts = usePolling(useCallback((signal: AbortSignal) => api.artifacts(id, signal), [id]), 2000)
+  const screenshots = artifacts.data?.filter((a) => a.kind === 'Screenshot') ?? []
 
   return (
-    <>
-      <Polled state={session}>{(data) => <Header session={data} created={created} />}</Polled>
-
-      <Section title="Evidence">
-        <Polled state={artifacts}>
-          {(data) =>
-            data.length === 0 ? (
-              <p className="text-sm text-slate-500">Nothing collected yet.</p>
-            ) : (
-              <ul className={`divide-y divide-slate-100 ${cardClass}`}>
-                {data.map((a) => (
-                  <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
-                    <span>
-                      <span className="font-medium">{a.kind}</span>
-                      <span className="ml-2 text-slate-500">
-                        {a.fileName} · {(a.sizeBytes / 1024).toFixed(1)} KB
-                      </span>
-                    </span>
-                    <a className="text-sky-700 hover:underline" href={api.artifactUrl(id, a.id)} download={a.fileName}>
-                      Download
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )
-          }
-        </Polled>
-      </Section>
-
-      <Section title="Events">
-        <Polled state={events}>
-          {(data) => (
-            <ol className={`divide-y divide-slate-100 text-sm ${cardClass}`}>
-              {data.map((e, i) => (
-                <li key={i} className="grid grid-cols-[6rem_10rem_1fr] gap-3 px-4 py-2">
-                  <time className="text-slate-500" dateTime={e.at}>
-                    {new Date(e.at).toLocaleTimeString()}
-                  </time>
-                  <span className="font-medium">{e.type}</span>
-                  <span className="text-slate-700">{e.message}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </Polled>
-      </Section>
-    </>
+    <Polled state={session}>
+      {(data) => (
+        <>
+          <Header session={data} />
+          <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="min-w-0 space-y-10">
+              <Stage session={data} created={created} artifacts={artifacts.data ?? []} />
+              {screenshots.length > 0 && (
+                <Section title="Screenshots">
+                  <Screenshots sessionId={id} artifacts={screenshots} />
+                </Section>
+              )}
+              <Section title="Timeline">
+                <Polled state={events}>{(list) => <Timeline events={list} start={data.createdAt} />}</Polled>
+              </Section>
+            </div>
+            <div className="min-w-0 space-y-10">
+              <Section title="Details">
+                <Facts items={facts(data)} />
+              </Section>
+              <Section title="Files">
+                <Polled state={artifacts}>
+                  {(list) =>
+                    list.length === 0 ? (
+                      <p className="text-ink-soft">
+                        {isEnded(data.state) ? 'Nothing was collected.' : 'Logs and recordings appear here when the session ends.'}
+                      </p>
+                    ) : (
+                      <FileList sessionId={id} artifacts={list} />
+                    )
+                  }
+                </Polled>
+              </Section>
+            </div>
+          </div>
+        </>
+      )}
+    </Polled>
   )
 }
 
-function Header({ session, created }: { session: SessionDto; created?: CreateSessionResponse }) {
+function Header({ session }: { session: SessionDto }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
@@ -76,121 +70,160 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
       .finally(() => setBusy(false))
   }
 
-  const facts: [string, string][] = [
-    ['Session', session.id],
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={sessionName(session)}
+        back={{ href: '#/sessions', label: 'All sessions' }}
+        status={<StatusBadge status={session.state} />}
+        actions={
+          <>
+            {session.testRunId && (
+              <a className={secondaryButtonClass} href={`#/runs/${session.testRunId}`}>
+                View run
+              </a>
+            )}
+            {session.engine === 'Selenium' && isLive(session.state) && (
+              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(() => api.screenshot(session.id))}>
+                Take screenshot
+              </button>
+            )}
+            {canStop(session.state) && (
+              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(() => api.stopSession(session.id))}>
+                Stop session
+              </button>
+            )}
+          </>
+        }
+      >
+        {session.testName && sessionTitle(session)}
+      </PageHeader>
+      {error && <ErrorBox>{error}</ErrorBox>}
+      {session.failureReason && <ErrorBox>{session.failureReason}</ErrorBox>}
+    </div>
+  )
+}
+
+/** Whatever matters most right now: how to connect, start-up progress, the live browser, or the recording. */
+function Stage({ session, created, artifacts }: { session: SessionDto; created?: CreateSessionResponse; artifacts: ArtifactDto[] }) {
+  const open = !isEnded(session.state)
+  // Recordings open on a black frame, so the last screenshot stands in until playback starts.
+  const screenshot = artifacts.findLast((a) => a.kind === 'Screenshot')
+  const liveSelenium = isLive(session.state) && session.engine === 'Selenium'
+
+  return (
+    <>
+      {open && created && session.engine === 'Selenium' && session.mode === 'Automated' && (
+        <ConnectionBox title="WebDriver URL" values={[['URL', created.webDriverUrl]]}>
+          Shown only now. It contains this session&apos;s access token.
+        </ConnectionBox>
+      )}
+      {open && created?.playwrightUrl && session.engine === 'Playwright' && (
+        <ConnectionBox
+          title="Playwright WebSocket endpoint"
+          values={[
+            ['URL', created.playwrightUrl],
+            ['Token', created.accessToken],
+          ]}
+        >
+          Shown only now. Send the access token as Bearer auth or as ?token=.
+        </ConnectionBox>
+      )}
+      {isPending(session.state) && (
+        <div role="status" className="flex aspect-video items-center justify-center rounded bg-rail p-6 text-center text-rail-ink">
+          {session.state === 'Queued'
+            ? 'Waiting for a node with free capacity…'
+            : session.android
+              ? 'Starting the emulator and waiting for Android to boot…'
+              : 'Starting the browser…'}
+        </div>
+      )}
+      {liveSelenium && session.mode === 'Manual' && <BrowserViewer sessionId={session.id} />}
+      {liveSelenium && session.mode === 'Automated' && <WatchToggle sessionId={session.id} />}
+      {artifacts
+        .filter((a) => a.kind === 'Video')
+        .map((a) => (
+          <Recording
+            key={a.id}
+            sessionId={session.id}
+            artifact={a}
+            poster={screenshot && api.artifactUrl(session.id, screenshot.id)}
+          />
+        ))}
+    </>
+  )
+}
+
+function Timeline({ events, start }: { events: SessionEventDto[]; start: string }) {
+  return (
+    <ol className="divide-y divide-line border-y border-line">
+      {events.map((e, i) => (
+        <li key={i} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 py-2 sm:grid-cols-[4.5rem_11rem_minmax(0,1fr)]">
+          <time className="text-ink-soft tabular-nums" dateTime={e.at} title={new Date(e.at).toLocaleString()}>
+            {formatDuration(start, e.at)}
+          </time>
+          <span className="font-medium">{humanize(e.type)}</span>
+          {/* "Session is Ready." only repeats the type, so it is left out. */}
+          {!/^Session is \w+\.$/.test(e.message) && <span className="col-start-2 text-ink-soft sm:col-start-3">{e.message}</span>}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function facts(session: SessionDto): [string, ReactNode][] {
+  const items: [string, ReactNode][] = [
+    session.android ? ['Device', session.android.avdName] : ['Browser', sessionTitle(session)],
     ['Engine', session.engine],
     ['Mode', session.mode],
-    ['Node', session.nodeName ?? 'not assigned'],
-    ['Resources', `${session.cpu} CPU · ${formatMemory(session.memoryMb)}`],
-    ['Duration', formatDuration(session.createdAt, session.endedAt)],
-    ['Expires', isEnded(session.state) ? '—' : new Date(session.expiresAt).toLocaleTimeString()],
-    ['Cleanup', session.cleanupState],
+    ['Node', session.nodeName ?? 'Not assigned'],
+    ['Size', `${session.cpu} CPUs, ${formatMemory(session.memoryMb)}`],
+    ['Created', new Date(session.createdAt).toLocaleString()],
   ]
+  if (session.readyAt) items.push(['Start-up', formatDuration(session.createdAt, session.readyAt)])
+  items.push(['Total time', formatDuration(session.createdAt, session.endedAt)])
+  if (!isEnded(session.state)) items.push(['Expires', new Date(session.expiresAt).toLocaleTimeString()])
   if (session.android) {
-    facts.push(
-      ['AVD', session.android.avdName],
-      ['Emulator', session.android.emulatorInstanceId ?? 'not started'],
-      ['ADB serial (on the node)', session.android.adbSerial ?? '—'],
-    )
+    items.push(['Emulator', session.android.emulatorInstanceId ?? 'Not started'], ['ADB serial', session.android.adbSerial ?? 'None'])
   } else {
-    facts.push(['Video', session.recordVideo ? 'Recording enabled' : 'Off'])
+    items.push(['Recording', session.recordVideo ? 'On' : 'Off'])
   }
-  if (session.testName) {
-    facts.push(['Test name', session.testName])
-  }
-  if (session.tags.length > 0) {
-    facts.push(['Tags', session.tags.join(', ')])
+  items.push(['Clean-up', humanize(session.cleanupState)])
+  if (session.tags.length > 0) items.push(['Tags', session.tags.join(', ')])
+  items.push(['Session ID', <code key="id" className="font-mono text-xs break-all">{session.id}</code>])
+  return items
+}
+
+function ConnectionBox({ title, values, children }: { title: string; values: [label: string, value: string][]; children: ReactNode }) {
+  const [message, setMessage] = useState<string>()
+  // The clipboard API is missing on plain-http hosts other than localhost.
+  const copy = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage(`${label} copied.`)
+    } catch {
+      setMessage('Copying is blocked here. Select the text and copy it yourself.')
+    }
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold">{sessionTitle(session)}</h2>
-          <StatusBadge status={session.state} />
-        </div>
-        <div className="flex gap-2">
-          {session.testRunId && (
-            <a className={secondaryButtonClass} href={`#/runs/${session.testRunId}`}>
-              View run
-            </a>
-          )}
-          {session.engine === 'Selenium' && (
-            <button
-              type="button"
-              className={secondaryButtonClass}
-              disabled={busy || !isLive(session.state)}
-              onClick={() => run(() => api.screenshot(session.id))}
-            >
-              Screenshot
-            </button>
-          )}
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={busy || !canStop(session.state)}
-            onClick={() => run(() => api.stopSession(session.id))}
-          >
-            Stop session
-          </button>
-        </div>
+    <section className="space-y-3 rounded bg-raised p-5">
+      <div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-ink-soft">{children}</p>
       </div>
-
-      {error && <ErrorBox>{error}</ErrorBox>}
-      {session.failureReason && <ErrorBox>{session.failureReason}</ErrorBox>}
-
-      <dl className={`grid gap-x-6 gap-y-2 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 ${cardClass}`}>
-        {facts.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt>
-            <dd className="break-all">{value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      {session.engine === 'Selenium' && session.mode === 'Automated' && created && !isEnded(session.state) && (
-        <div className={`space-y-2 p-4 text-sm ${cardClass}`}>
-          <p className="font-medium">WebDriver URL (shown only now; it contains this session&apos;s access token)</p>
-          <code className="block rounded-lg bg-slate-900 p-3 text-xs break-all text-slate-100">{created.webDriverUrl}</code>
-          <button
-            type="button"
-            className={secondaryButtonClass}
-            onClick={() => run(() => navigator.clipboard.writeText(created.webDriverUrl))}
-          >
-            Copy
+      {values.map(([label, value]) => (
+        <div key={label} className="flex items-start gap-3">
+          <code className="min-w-0 flex-1 rounded border border-line bg-page px-3 py-2 font-mono text-xs break-all">{value}</code>
+          <button type="button" className={secondaryButtonClass} onClick={() => void copy(label, value)}>
+            Copy {label === 'URL' ? 'URL' : label.toLowerCase()}
           </button>
         </div>
-      )}
-
-      {session.engine === 'Playwright' && created?.playwrightUrl && !isEnded(session.state) && (
-        <div className={`space-y-2 p-4 text-sm ${cardClass}`}>
-          <p className="font-medium">Playwright WebSocket endpoint (shown only now; send the access token as Bearer auth or ?token=...)</p>
-          <code className="block rounded-lg bg-slate-900 p-3 text-xs break-all text-slate-100">{created.playwrightUrl}</code>
-          <p className="text-xs text-slate-500">
-            Access token: <code className="font-mono text-slate-700">{created.accessToken}</code>
-          </p>
-          <button
-            type="button"
-            className={secondaryButtonClass}
-            onClick={() => run(() => navigator.clipboard.writeText(created.playwrightUrl ?? ''))}
-          >
-            Copy URL
-          </button>
-        </div>
-      )}
-
-      {isPending(session.state) && (
-        <div className="animate-pulse rounded-xl bg-slate-200/60 p-8 text-center text-sm text-slate-600">
-          {session.android ? 'Starting the emulator and waiting for Android to boot…' : 'Preparing the browser…'}
-        </div>
-      )}
-      {isLive(session.state) && session.engine === 'Selenium' && session.mode === 'Manual' && (
-        <BrowserViewer sessionId={session.id} />
-      )}
-      {isLive(session.state) && session.engine === 'Selenium' && session.mode === 'Automated' && (
-        <WatchToggle sessionId={session.id} />
-      )}
-    </div>
+      ))}
+      <p role="status" className="text-ink-soft empty:hidden">
+        {message}
+      </p>
+    </section>
   )
 }
 
@@ -200,8 +233,10 @@ function WatchToggle({ sessionId }: { sessionId: string }) {
   return watching ? (
     <BrowserViewer sessionId={sessionId} />
   ) : (
-    <button type="button" className={secondaryButtonClass} onClick={() => setWatching(true)}>
-      Watch this test run
-    </button>
+    <div className="flex aspect-video items-center justify-center rounded bg-rail">
+      <button type="button" className="btn btn-primary" onClick={() => setWatching(true)}>
+        Watch this test
+      </button>
+    </div>
   )
 }

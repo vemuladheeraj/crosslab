@@ -23,10 +23,12 @@ internal sealed partial class SessionSyncWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        supervisor.ArtifactUploader = (sessionId, kind, content, fileName, ct) =>
+        Func<Guid, string, byte[], string, CancellationToken, Task> uploader = (sessionId, kind, content, fileName, ct) =>
             identity.Current is { } current
                 ? controlPlane.UploadArtifactAsync(current.NodeId, current.NodeSecret, sessionId, kind, content, fileName, ct)
                 : Task.CompletedTask;
+        supervisor.ArtifactUploader = uploader;
+        android.ArtifactUploader = uploader;
 
         var interval = TimeSpan.FromSeconds(2);
         var lastContact = clock.GetUtcNow();

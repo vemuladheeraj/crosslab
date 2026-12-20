@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import type { ArtifactDto, CreateSessionResponse, SessionDto, SessionEventDto } from '../api/types'
+import type { AndroidAppInfoDto, ArtifactDto, CreateSessionResponse, SessionDto, SessionEventDto } from '../api/types'
 import { BrowserViewer } from '../components/BrowserViewer'
 import { FileList, Recording, Screenshots } from '../components/Evidence'
 import { StatusBadge } from '../components/StatusBadge'
@@ -24,6 +24,11 @@ export function SessionDetail({ id, created }: { id: string; created?: CreateSes
           <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0 space-y-10">
               <Stage session={data} created={created} artifacts={artifacts.data ?? []} />
+              {data.engine === 'Android' && isLive(data.state) && (
+                <Section title="Android apps">
+                  <AndroidAppsPanel sessionId={id} />
+                </Section>
+              )}
               {screenshots.length > 0 && (
                 <Section title="Screenshots">
                   <Screenshots sessionId={id} artifacts={screenshots} />
@@ -60,12 +65,16 @@ export function SessionDetail({ id, created }: { id: string; created?: CreateSes
 
 function Header({ session }: { session: SessionDto }) {
   const [busy, setBusy] = useState(false)
+  const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string>()
+  const [note, setNote] = useState<string>()
 
-  const run = (action: () => Promise<unknown>) => {
+  const run = (action: () => Promise<unknown>, onSuccess?: (result: unknown) => void) => {
     setBusy(true)
     setError(undefined)
+    setNote(undefined)
     action()
+      .then((res) => onSuccess?.(res))
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(false))
   }
@@ -83,10 +92,45 @@ function Header({ session }: { session: SessionDto }) {
                 View run
               </a>
             )}
-            {session.engine === 'Selenium' && isLive(session.state) && (
-              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(() => api.screenshot(session.id))}>
+            {(session.engine === 'Selenium' || session.engine === 'Android') && isLive(session.state) && (
+              <button
+                type="button"
+                className={secondaryButtonClass}
+                disabled={busy}
+                onClick={() => run(() => api.screenshot(session.id), () => setNote('Screenshot captured.'))}
+              >
                 Take screenshot
               </button>
+            )}
+            {session.engine === 'Android' && isLive(session.state) && (
+              <>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  disabled={busy}
+                  onClick={() => run(() => api.captureAndroidLogcat(session.id), () => setNote('Logcat captured.'))}
+                >
+                  Capture Logcat
+                </button>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  disabled={busy}
+                  onClick={() =>
+                    recording
+                      ? run(() => api.stopAndroidRecording(session.id), () => {
+                          setRecording(false)
+                          setNote('Recording saved.')
+                        })
+                      : run(() => api.startAndroidRecording(session.id), () => {
+                          setRecording(true)
+                          setNote('Screen recording started.')
+                        })
+                  }
+                >
+                  {recording ? 'Stop recording' : 'Start recording'}
+                </button>
+              </>
             )}
             {canStop(session.state) && (
               <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(() => api.stopSession(session.id))}>
@@ -99,6 +143,11 @@ function Header({ session }: { session: SessionDto }) {
         {session.testName && sessionTitle(session)}
       </PageHeader>
       {error && <ErrorBox>{error}</ErrorBox>}
+      {note && (
+        <p role="status" className="text-ink-soft">
+          {note}
+        </p>
+      )}
       {session.failureReason && <ErrorBox>{session.failureReason}</ErrorBox>}
     </div>
   )
@@ -116,6 +165,11 @@ function Stage({ session, created, artifacts }: { session: SessionDto; created?:
       {open && created && session.engine === 'Selenium' && session.mode === 'Automated' && (
         <ConnectionBox title="WebDriver URL" values={[['URL', created.webDriverUrl]]}>
           Shown only now. It contains this session&apos;s access token.
+        </ConnectionBox>
+      )}
+      {open && created?.webDriverUrl && session.engine === 'Android' && (
+        <ConnectionBox title="Appium WebDriver URL" values={[['URL', created.webDriverUrl]]}>
+          Shown only now. Connects to this session&apos;s managed UiAutomator2 session through CrossLab.
         </ConnectionBox>
       )}
       {open && created?.playwrightUrl && session.engine === 'Playwright' && (
@@ -185,6 +239,21 @@ function facts(session: SessionDto): [string, ReactNode][] {
   if (!isEnded(session.state)) items.push(['Expires', new Date(session.expiresAt).toLocaleTimeString()])
   if (session.android) {
     items.push(['Emulator', session.android.emulatorInstanceId ?? 'Not started'], ['ADB serial', session.android.adbSerial ?? 'None'])
+    if (session.android.appiumState || session.android.appiumSessionId) {
+      items.push(
+        ['Appium state', session.android.appiumState ?? 'None'],
+        [
+          'Appium session',
+          session.android.appiumSessionId ? (
+            <code key="appium-id" className="font-mono text-xs break-all">
+              {session.android.appiumSessionId}
+            </code>
+          ) : (
+            'Not created'
+          ),
+        ],
+      )
+    }
   } else {
     items.push(['Recording', session.recordVideo ? 'On' : 'Off'])
   }
@@ -237,6 +306,167 @@ function WatchToggle({ sessionId }: { sessionId: string }) {
       <button type="button" className="btn btn-primary" onClick={() => setWatching(true)}>
         Watch this test
       </button>
+    </div>
+  )
+}
+
+function AndroidAppsPanel({ sessionId }: { sessionId: string }) {
+  const [pkg, setPkg] = useState('')
+  const [activity, setActivity] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [message, setMessage] = useState<string>()
+  const [appInfo, setAppInfo] = useState<AndroidAppInfoDto | null>(null)
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    setError(undefined)
+    setMessage(undefined)
+    try {
+      await fn()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Operation failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const trimmedPkg = pkg.trim()
+  const trimmedActivity = activity.trim() || undefined
+
+  return (
+    <div className="space-y-4 rounded border border-line bg-raised p-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="min-w-0 flex-1 space-y-1">
+          <span className="block text-sm font-medium">Install APK</span>
+          <input
+            type="file"
+            accept=".apk,application/vnd.android.package-archive"
+            className="block w-full text-sm"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          disabled={busy || !file}
+          onClick={() =>
+            void run(async () => {
+              if (!file) return
+              const res = await api.installAndroidApk(sessionId, file)
+              if (res.packageName) setPkg(res.packageName)
+              setMessage(
+                `Installed ${res.packageName ?? 'APK'}${res.versionName ? ` v${res.versionName}` : ''} (${res.sha256.slice(0, 12)}…).`,
+              )
+            })
+          }
+        >
+          Upload &amp; install
+        </button>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">Package name</span>
+          <input
+            type="text"
+            value={pkg}
+            onChange={(e) => setPkg(e.target.value)}
+            placeholder="com.example.app"
+            className="w-full rounded border border-line bg-page px-3 py-1.5 text-sm font-mono"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">Activity (optional)</span>
+          <input
+            type="text"
+            value={activity}
+            onChange={(e) => setActivity(e.target.value)}
+            placeholder=".MainActivity"
+            className="w-full rounded border border-line bg-page px-3 py-1.5 text-sm font-mono"
+          />
+        </label>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          disabled={busy || !trimmedPkg}
+          onClick={() =>
+            void run(async () => {
+              const res = await api.launchAndroidApp(sessionId, trimmedPkg, trimmedActivity)
+              setMessage(res.message)
+            })
+          }
+        >
+          Launch
+        </button>
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          disabled={busy || !trimmedPkg}
+          onClick={() =>
+            void run(async () => {
+              const res = await api.terminateAndroidApp(sessionId, trimmedPkg)
+              setMessage(res.message)
+            })
+          }
+        >
+          Terminate
+        </button>
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          disabled={busy || !trimmedPkg}
+          onClick={() =>
+            void run(async () => {
+              const info = await api.inspectAndroidApp(sessionId, trimmedPkg)
+              setAppInfo(info)
+              setMessage(info.installed ? `${info.packageName} is installed.` : `${info.packageName} is not installed.`)
+            })
+          }
+        >
+          Inspect
+        </button>
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          disabled={busy || !trimmedPkg}
+          onClick={() =>
+            void run(async () => {
+              const res = await api.uninstallAndroidApp(sessionId, trimmedPkg)
+              setAppInfo(null)
+              setMessage(res.message)
+            })
+          }
+        >
+          Uninstall
+        </button>
+      </div>
+
+      {error && <ErrorBox>{error}</ErrorBox>}
+      {message && (
+        <p role="status" className="text-sm text-ink-soft">
+          {message}
+        </p>
+      )}
+      {appInfo && (
+        <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-line pt-3 text-sm">
+          <dt className="text-ink-soft">Installed</dt>
+          <dd>{appInfo.installed ? 'Yes' : 'No'}</dd>
+          {appInfo.versionName && (
+            <>
+              <dt className="text-ink-soft">Version</dt>
+              <dd>
+                {appInfo.versionName}
+                {appInfo.versionCode ? ` (${appInfo.versionCode})` : ''}
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
     </div>
   )
 }

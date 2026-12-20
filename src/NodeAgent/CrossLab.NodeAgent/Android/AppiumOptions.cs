@@ -38,6 +38,22 @@ public sealed class AppiumOptions : IValidatableObject
     [Range(1, 60)]
     public int StopGraceSeconds { get; set; } = 10;
 
+    /// <summary>Inclusive start of the loopback UiAutomator2 system port range (never exposed publicly).</summary>
+    [Range(1024, 65535)]
+    public int SystemPortRangeStart { get; set; } = 8200;
+
+    /// <summary>Inclusive end of the loopback UiAutomator2 system port range.</summary>
+    [Range(1024, 65535)]
+    public int SystemPortRangeEnd { get; set; } = 8299;
+
+    /// <summary>Default <c>appium:newCommandTimeout</c> for managed UiAutomator2 sessions.</summary>
+    [Range(30, 3600)]
+    public int SessionTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>HTTP timeout for Appium session create and delete calls.</summary>
+    [Range(10, 300)]
+    public int SessionCommandTimeoutSeconds { get; set; } = 60;
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (!IsLoopbackHost(AppiumHost))
@@ -45,6 +61,20 @@ public sealed class AppiumOptions : IValidatableObject
             yield return new ValidationResult(
                 "AppiumHost must be a loopback address (127.0.0.1, ::1, or localhost).",
                 [nameof(AppiumHost)]);
+        }
+
+        if (SystemPortRangeEnd < SystemPortRangeStart)
+        {
+            yield return new ValidationResult(
+                "SystemPortRangeEnd must be greater than or equal to SystemPortRangeStart.",
+                [nameof(SystemPortRangeEnd)]);
+        }
+
+        if (AppiumPort >= SystemPortRangeStart && AppiumPort <= SystemPortRangeEnd)
+        {
+            yield return new ValidationResult(
+                "AppiumPort must not overlap the UiAutomator2 system port range.",
+                [nameof(AppiumPort)]);
         }
 
         if (AppiumExecutablePath is not null)

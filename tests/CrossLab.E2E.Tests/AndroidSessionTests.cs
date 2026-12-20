@@ -40,10 +40,12 @@ public sealed class AndroidSessionTests : IDisposable
     {
         var nodes = await _api.GetFromJsonAsync<List<NodeDto>>(ApiRoutes.Nodes);
         Assert.NotNull(nodes);
-        Assert.Contains(nodes, n =>
+        var node = nodes.FirstOrDefault(n =>
             n.Status == "Online"
             && n.Capabilities.Contains("android:ready", StringComparer.OrdinalIgnoreCase)
             && n.Capabilities.Contains($"android:avd:{_avdName}", StringComparer.OrdinalIgnoreCase));
+        Assert.NotNull(node);
+        var hasAppium = node.Capabilities.Contains("android:appium:enabled", StringComparer.OrdinalIgnoreCase);
 
         var created = await CreateReadySessionAsync();
         var id = created.Session.Id;
@@ -53,17 +55,21 @@ public sealed class AndroidSessionTests : IDisposable
         Assert.Equal(_avdName, ready.Android.AvdName, ignoreCase: true);
         Assert.NotNull(ready.Android.EmulatorInstanceId);
         Assert.Matches(@"^emulator-\d+$", ready.Android.AdbSerial!);
-        Assert.Empty(created.WebDriverUrl);
+        Assert.Equal(hasAppium, created.WebDriverUrl.Length > 0);
+        Assert.Equal(hasAppium, ready.Android.AppiumSessionId is not null);
         Assert.Null(created.PlaywrightUrl);
 
         var filtered = await _api.GetFromJsonAsync<List<SessionDto>>($"{ApiRoutes.Sessions}?engine=Android");
         Assert.Contains(filtered!, s => s.Id == id);
 
-        // Browser-only endpoints must remain unavailable for Android sessions.
+        // There is no live viewer for Android sessions.
         using var connection = await _api.GetAsync(new Uri($"{ApiRoutes.Sessions}/{id}/connection", UriKind.Relative));
         Assert.Equal(HttpStatusCode.Conflict, connection.StatusCode);
-        using var shot = await _api.PostAsync(new Uri($"{ApiRoutes.Sessions}/{id}/screenshots", UriKind.Relative), null);
-        Assert.Equal(HttpStatusCode.Conflict, shot.StatusCode);
+        if (hasAppium)
+        {
+            using var shot = await _api.PostAsync(new Uri($"{ApiRoutes.Sessions}/{id}/screenshots", UriKind.Relative), null);
+            Assert.Equal(HttpStatusCode.OK, shot.StatusCode);
+        }
 
         // Duplicate stop requests are safe and idempotent.
         await StopAsync(id);

@@ -17,6 +17,7 @@ describe('labels', () => {
 
   it('names artifacts', () => {
     expect(artifactLabel('BrowserLog')).toBe('Browser console')
+    expect(artifactLabel('Logcat')).toBe('Android logcat')
   })
 
   it('groups node capabilities and leaves Android and OS tags out', () => {

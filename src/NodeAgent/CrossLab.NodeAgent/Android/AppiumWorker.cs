@@ -8,6 +8,7 @@ namespace CrossLab.NodeAgent.Android;
 /// </summary>
 internal sealed partial class AppiumWorker(
     IAppiumServerService server,
+    UiAutomator2SystemPortAllocator ports,
     AndroidCapabilities capabilities,
     IOptions<AndroidOptions> options,
     ILogger<AppiumWorker> logger) : IHostedService
@@ -23,7 +24,12 @@ internal sealed partial class AppiumWorker(
 
         try
         {
-            await server.RecoverOrphanAsync(cancellationToken).ConfigureAwait(false);
+            var recovered = await server.RecoverOrphanAsync(cancellationToken).ConfigureAwait(false);
+            if (recovered is null || recovered.Outcome != AppiumRecoveryOutcome.StillRunning)
+            {
+                await ports.ClearStaleAsync().ConfigureAwait(false);
+            }
+
             await capabilities.RefreshAsync(cancellationToken).ConfigureAwait(false);
 
             var report = capabilities.CurrentAppiumReport;

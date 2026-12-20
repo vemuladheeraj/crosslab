@@ -126,7 +126,9 @@ public sealed class SessionCoordinator(
         var metadata = JsonSerializer.SerializeToUtf8Bytes(session.ToDto(node?.Name), JsonSerializerOptions.Web);
         await artifacts.AddAsync(session.Id, ArtifactKind.Metadata, metadata, cancellationToken).ConfigureAwait(false);
 
-        if (SessionMapping.GatewayTargetFor(session, node) is not { } target || session.WebDriverSessionId is not { } wd)
+        if (session.Engine == SessionEngine.Android
+            || SessionMapping.GatewayTargetFor(session, node) is not { } target
+            || session.WebDriverSessionId is not { } wd)
         {
             return;
         }

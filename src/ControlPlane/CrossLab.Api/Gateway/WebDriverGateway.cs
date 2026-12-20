@@ -42,13 +42,26 @@ internal static class WebDriverGateway
             return;
         }
 
-        var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
-        // Only WebDriver commands: the Selenium server's own administration endpoints stay private.
+        var rawPath = path ?? string.Empty;
+        if (rawPath.Contains('\\', StringComparison.Ordinal) || rawPath.Contains('\0', StringComparison.Ordinal))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid argument", "Malformed request path.");
+            return;
+        }
+
+        var segments = rawPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        // Only WebDriver commands: the Selenium/Appium server's own administration endpoints stay private.
         if (segments.Length == 0
-            || segments.Any(s => s is "." or "..")
+            || segments.Any(s => s is "." or ".." || s.Contains("..", StringComparison.Ordinal))
             || !(segments[0] == "session" || segments is ["status"]))
         {
             await WriteErrorAsync(context, StatusCodes.Status404NotFound, "unknown command", "Unknown WebDriver command.");
+            return;
+        }
+
+        if (session.Engine == SessionEngine.Android)
+        {
+            await HandleAndroidAsync(context, session, segments, sessions, forwarder);
             return;
         }
 
@@ -99,6 +112,144 @@ internal static class WebDriverGateway
 
         await forwarder.ForwardAsync(
             context, target, GatewayRoutes.WebDriver(session.Id, relative) + context.Request.QueryString);
+    }
+
+    private static async Task HandleAndroidAsync(
+        HttpContext context,
+        BrowserSession session,
+        string[] segments,
+        SessionService sessions,
+        GatewayForwarder forwarder)
+    {
+        var ct = context.RequestAborted;
+        if (segments.Length >= 3 && segments[2] is "manage" or "plugin" or "driver" or "shutdown" or "reset")
+        {
+            await WriteErrorAsync(context, StatusCodes.Status404NotFound, "unknown command", "Administrative Appium endpoints are not exposed.");
+            return;
+        }
+
+        if (segments is ["status"])
+        {
+            if (!HttpMethods.IsGet(context.Request.Method))
+            {
+                context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                return;
+            }
+
+            var live = session.State is SessionState.Ready or SessionState.Running && session.AppiumSessionId is not null;
+            await context.Response.WriteAsJsonAsync(
+                new
+                {
+                    value = new
+                    {
+                        ready = live,
+                        message = live
+                            ? "The Android UiAutomator2 session is ready."
+                            : $"The CrossLab Android session is {session.State}.",
+                    },
+                },
+                ct);
+            return;
+        }
+
+        var isDelete = HttpMethods.IsDelete(context.Request.Method);
+        var endsSession = isDelete && segments.Length == 2;
+        var target = await sessions.FindLiveTargetAsync(session.Id, ct);
+        if (target is null || session.AppiumSessionId is null)
+        {
+            if (endsSession)
+            {
+                await WriteValueAsync(context);
+                return;
+            }
+
+            var message = session.State is SessionState.Ready or SessionState.Running
+                ? "Appium UiAutomator2 is not available for this Android session."
+                : $"The CrossLab session is {session.State}; automation is available only while it is Ready or Running.";
+            await WriteErrorAsync(
+                context,
+                session.State is SessionState.Ready or SessionState.Running
+                    ? StatusCodes.Status409Conflict
+                    : StatusCodes.Status500InternalServerError,
+                segments.Length == 1 ? "session not created" : "invalid session id",
+                message);
+            return;
+        }
+
+        if (segments is ["session"])
+        {
+            if (!HttpMethods.IsPost(context.Request.Method))
+            {
+                context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                return;
+            }
+
+            if (context.Request.ContentLength > MaxNewSessionBytes)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid argument", "The new session request is too large.");
+                return;
+            }
+
+            using var reader = new StreamReader(context.Request.Body, Encoding.UTF8);
+            var body = await reader.ReadToEndAsync(ct);
+            if (body.Length > MaxNewSessionBytes)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid argument", "The new session request is too large.");
+                return;
+            }
+
+            var error = AppiumCapabilityValidator.ValidateClientNewSession(
+                body, session.AdbSerial, session.AvdName, out _);
+            if (error is not null)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid argument", error);
+                return;
+            }
+
+            // Return the managed session bound to this CrossLab session; never expose systemPort or loopback URLs.
+            await sessions.MarkAndroidClientConnectedAsync(session.Id, ct);
+            await context.Response.WriteAsJsonAsync(
+                new
+                {
+                    value = new
+                    {
+                        sessionId = session.AppiumSessionId,
+                        capabilities = new Dictionary<string, object?>
+                        {
+                            ["platformName"] = "Android",
+                            ["appium:automationName"] = "UiAutomator2",
+                            ["appium:udid"] = session.AdbSerial,
+                            ["appium:deviceName"] = session.AvdName,
+                        },
+                    },
+                },
+                ct);
+            return;
+        }
+
+        if (segments.Length == 2 && !HttpMethods.IsGet(context.Request.Method) && !isDelete)
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            return;
+        }
+
+        if (!AppiumCapabilityValidator.IsSafeAppiumSessionId(segments[1])
+            || !string.Equals(segments[1], session.AppiumSessionId, StringComparison.Ordinal))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status404NotFound, "invalid session id", "Unknown Appium session.");
+            return;
+        }
+
+        if (endsSession)
+        {
+            await sessions.StopAsync(session.Id, ct);
+            await WriteValueAsync(context);
+            return;
+        }
+
+        var relative = string.Join('/', segments.Select(Uri.EscapeDataString));
+        await forwarder.ForwardAsync(
+            context, target, GatewayRoutes.Appium(session.Id, relative) + context.Request.QueryString);
     }
 
     private static async Task CreateDriverSessionAsync(

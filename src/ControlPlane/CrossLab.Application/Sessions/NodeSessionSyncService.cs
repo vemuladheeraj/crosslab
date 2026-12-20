@@ -61,7 +61,9 @@ public sealed class NodeSessionSyncService(
                 session.CpuLimit,
                 session.MemoryMb,
                 session.ExpiresAt,
-                remove || session.Engine == SessionEngine.Android ? null : session.RuntimeSecret,
+                !remove && (session.Engine != SessionEngine.Android || node.Capabilities.Contains("android:appium:enabled") || node.GatewayUrl is not null)
+                    ? session.RuntimeSecret
+                    : null,
                 session.Engine.ToString(),
                 session.RecordVideo,
                 session.AvdName));
@@ -121,6 +123,15 @@ public sealed class NodeSessionSyncService(
         if (report.Android is { EmulatorInstanceId: { } instanceId, AdbSerial: { Length: > 0 and <= BrowserSession.MaxAdbSerialLength } serial })
         {
             session.AttachEmulator(instanceId, serial);
+        }
+
+        if (report.Android is { AppiumSessionId: var appiumId, AppiumState: var appiumState }
+            && (appiumId is not null || appiumState is not null || report.SystemPort is not null))
+        {
+            session.AttachAppium(
+                AppiumCapabilityValidator.IsSafeAppiumSessionId(appiumId) ? appiumId : null,
+                appiumState is { Length: > 0 and <= BrowserSession.MaxAppiumStateLength } ? appiumState : null,
+                report.SystemPort is >= 1024 and <= 65535 ? report.SystemPort : null);
         }
 
         switch (report.Phase)

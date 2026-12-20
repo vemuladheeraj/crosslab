@@ -1,10 +1,10 @@
-# Android Appium Server & UiAutomator2 Management (Phase 4, Milestone 4.3.1)
+# Android Appium Server & UiAutomator2 Sessions (Phase 4, Milestones 4.3.1 & 4.3.2)
 
-CrossLab node agents can optionally discover Node.js, npm, Appium, and the UiAutomator2 driver, verify driver compatibility, launch one loopback-bound Appium server per node without a shell, monitor its `/status` endpoint, track process ownership, and stop it cleanly on shutdown or restart recovery.
+CrossLab node agents can optionally discover Node.js, npm, Appium, and the UiAutomator2 driver, verify driver compatibility, launch one loopback-bound Appium server per node without a shell, monitor its `/status` endpoint, track process ownership, create managed UiAutomator2 sessions for CrossLab-owned emulators, proxy authorized W3C WebDriver commands through the existing two-hop YARP gateway, and clean everything up in strict order.
 
-Appium management is **disabled by default** (`Agent:Android:Appium:Enabled = false`). CrossLab remains responsible for Android emulator lifecycle management; Appium never owns emulator processes.
+Appium management is **disabled by default** (`Agent:Android:Appium:Enabled = false`). CrossLab remains responsible for Android emulator and session lifecycle management; Appium never owns emulator processes.
 
-> **Scope**: Milestone 4.3.1 covers installation discovery, driver verification, server lifecycle, health monitoring, capability tags, and a compact dashboard indicator. UiAutomator2 session creation, Android test execution, the Appium WebDriver gateway, and APK installation belong to later Phase 4.3 milestones.
+> **Scope**: Milestones 4.3.1 and 4.3.2 cover Appium server management, UiAutomator2 driver verification, system port allocation, UiAutomator2 session lifecycle, capability validation, and the authorized `/wd/hub` gateway. APK installation, `Appium.WebDriver` C# sample usage, Logcat, screenshots, and `screenrecord` MP4 capture are documented in [docs/android-apps-and-evidence.md](android-apps-and-evidence.md). Live screen streaming and interactive remote control remain deferred.
 
 ## Architecture & Single-Server Decision
 
@@ -54,7 +54,11 @@ appium driver list --installed --json
       "CommandTimeoutSeconds": 30,
       "HealthCheckIntervalSeconds": 30,
       "LogMaxLines": 200,
-      "StopGraceSeconds": 10
+      "StopGraceSeconds": 10,
+      "SystemPortRangeStart": 8200,
+      "SystemPortRangeEnd": 8299,
+      "SessionTimeoutSeconds": 300,
+      "SessionCommandTimeoutSeconds": 60
     }
   }
 }
@@ -121,7 +125,7 @@ In the dashboard (`NodesTable.tsx`), compact `appium:` and `uiautomator2:` pills
 | Discovery lookup | `where` | `which` |
 | Launching Appium | Resolves `.cmd`/`.bat`/`.ps1` shims to sibling `node_modules\appium\index.js` (or `build\lib\main.js`) and executes `node.exe` directly — no shell | Executes binary or JS entrypoint directly (via `node` for `.js`/`.mjs`/`.cjs`) |
 | Standard fallback paths | `%APPDATA%\npm\node_modules\appium\index.js`, `build\lib\main.js` | `/usr/local/bin/appium`, `/usr/bin/appium` |
-| Live validation status (4.3.1) | **Validated live** (`Node 26.8.2`, `npm 11.19.1`, `Appium 4.1.0`, `UiAutomator2 10.8.5`, `/status`, restart recovery) | **Pending** (unit-tested with mocks; WSL2 Ubuntu 24.04 has no native `node` / `appium` installed) |
+| Live validation status (4.3.1) | **Validated live** (`Node 26.8.2`, `npm 11.19.1`, `Appium 4.1.0`, `UiAutomator2 10.8.5`, `/status`, restart recovery) | **Validated live** on WSL2 Ubuntu 24.04 with native Linux Node.js (same versions; `/status`, orphan recovery, `PortInUse`) |
 
 ## Troubleshooting
 
@@ -130,11 +134,63 @@ In the dashboard (`NodesTable.tsx`), compact `appium:` and `uiautomator2:` pills
 - **`DriverMissing`**: Run `appium driver install uiautomator2` as the same user running the Node Agent.
 - **`DriverIncompatible`**: Install a UiAutomator2 driver version compatible with your installed Appium major version.
 - **`PortInUse`**: Change `Agent:Android:Appium:AppiumPort` or stop the conflicting process manually. CrossLab refuses to touch external processes.
+- **`node: error while loading shared libraries: libatomic.so.1`** (Linux): Node.js 26 needs `libatomic1`, which minimal Ubuntu images lack. Install it with `sudo apt install libatomic1`.
 - **Windows execution policy**: `appium.ps1` does not matter — CrossLab resolves the JS entrypoint and invokes `node.exe` directly without PowerShell or `cmd.exe`.
+
+## UiAutomator2 Session Lifecycle (Milestone 4.3.2)
+
+When `Agent:Android:Appium:Enabled` is `true`, each Android session follows this lifecycle:
+
+1. Emulator starts and passes all Android readiness checks (`EmulatorReadinessService`).
+2. `UiAutomator2SystemPortAllocator` allocates a unique loopback `systemPort` within `[SystemPortRangeStart, SystemPortRangeEnd]`, checking both in-memory reservations and real TCP availability (`ProbeTcpAsync`), and persists it to `appium-session-ports.json`.
+3. `AppiumSessionService` creates the UiAutomator2 session (`POST http://<host>:<port>/session`) with CrossLab-controlled W3C capabilities:
+   - `platformName`: `"Android"`
+   - `appium:automationName`: `"UiAutomator2"`
+   - `appium:udid`: `<adbSerial>`
+   - `appium:deviceName`: `<avdName>`
+   - `appium:systemPort`: `<allocatedPort>` (internal only; **never** exposed in public DTOs)
+   - `appium:platformVersion`: mapped from AVD API level when available (e.g. API 36 → `"16"`)
+   - `appium:newCommandTimeout`: `SessionTimeoutSeconds` (default `300`)
+   - `appium:noReset`: `true`, `appium:fullReset`: `false`
+4. Only after Appium returns a safe, valid `sessionId` does the CrossLab session transition to `Ready`.
+5. Monitoring watches both the emulator and the Appium server; if either stops unexpectedly, the session fails cleanly.
+
+### Capability Validation (`AppiumCapabilityValidator`)
+Shared between the Control Plane gateway and Node Agent:
+- Clients **cannot** override reserved capabilities (`appium:udid`, `appium:systemPort`, `appium:automationName`, `appium:deviceName`, `platformName` != `Android`, `appium:avd*`, `appium:app`, `appium:adbPort`, `appium:remoteAdbHost`, `appium:chromedriverExecutable*`, `appium:mjpegServerPort`, `appium:suppressKillServer`, `appium:userProfile`, `appium:allowInsecure`, `appium:denyInsecure`, `appium:relaxedSecurity`).
+- Only `appium:platformVersion`, `appium:newCommandTimeout` (`30..3600`), `appium:noReset`, and `appium:fullReset` (mutually exclusive with `noReset`) are accepted from clients; echoing CrossLab's exact managed identity values is permitted during handshake.
+
+### Strict Cleanup Order
+Every session ending (user stop, `DELETE /wd/hub/session/{id}`, expiry, crash, failure, shutdown) executes idempotently in this exact order:
+1. Stop accepting new commands for the CrossLab session.
+2. Delete the Appium UiAutomator2 session (`DELETE /session/{appiumSessionId}`, best-effort).
+3. Release the UiAutomator2 `systemPort` reservation (even if Appium is unreachable).
+4. Stop the CrossLab-owned emulator instance.
+5. Release CPU/RAM/AVD reservations.
+6. Mark cleanup complete (`CleanupState = Done`).
+
+On agent restart, `AppiumWorker` recovers any orphaned CrossLab-owned Appium process first and clears stale `appium-session-ports.json` reservations.
+
+## Appium WebDriver Gateway & Authorization
+
+Android sessions with Appium reuse the existing two-hop YARP gateway (`/wd/hub`):
+- **Authentication**: HTTP Basic (`<crossLabSessionId>:<accessToken>`). Invalid/missing credentials return `401`.
+- **`RuntimeSecret` least privilege**: Sent to Android nodes **only** when the node advertises `android:appium:enabled` or a gateway URL (which the app and evidence endpoints need), and cleared when the session becomes terminal.
+- **`GET /wd/hub/status`**: Returns CrossLab-scoped readiness JSON (never proxies raw Appium `/status`).
+- **`POST /wd/hub/session`**: Validates client capabilities via `AppiumCapabilityValidator` and returns the already-created managed `AppiumSessionId` without exposing `systemPort` or loopback URLs.
+- **`GET/POST/DELETE /wd/hub/session/{appiumSessionId}/...`**: Requires exact match to the authenticated CrossLab session's `AppiumSessionId` (cross-session access returns `404`), blocks path traversal and admin subpaths (`manage`, `plugin`, `driver`, `shutdown`, `reset`, `/sessions`), and routes through the node gateway (`sessions/{id}/appium/{path}`) with `X-CrossLab-Session-Key`.
+- **`DELETE /wd/hub/session/{appiumSessionId}`**: Triggers `sessions.StopAsync(id)` so full ordered cleanup runs.
+- **Host-level commands are refused** (`AppiumCommandGuard` in the node gateway), because the Appium server has no switch for them:
+  - `mobile: installApp`, `mobile: installMultipleApks` and `appium/device/install_app` would install from a path or URL on the node. Upload the APK to CrossLab instead.
+  - `remotePath` in `start`/`stop_recording_screen` and `mobile: stopMediaProjectionRecording` would upload from the node to any URL.
+  - `GET .../appium/capabilities` would reveal `systemPort`.
+- **Appium errors** keep their code and message, without stack traces or host paths.
+- Selenium browser `/wd/hub` routing is unchanged.
 
 ## Known Limitations
 
 - One managed Appium server per node (no multi-server orchestration).
-- No UiAutomator2 session creation, WebDriver gateway, or APK install yet (Phase 4.3.2+).
-- Live Appium validation was executed on Windows only; native Linux Appium execution is pending installation of Node.js/Appium/UiAutomator2 on Linux.
+- Live validation covers Windows 11 and WSL2 Ubuntu 24.04, with `Node 26.8.2`, `Appium 4.1.0` and `UiAutomator2 10.8.5`. Bare-metal Linux was not tested.
+- `AppiumCommandGuard` is a block list written for UiAutomator2 `10.8.5`. Review it before moving to another driver version.
+- No test-framework runner, screen streaming, or remote input.
 - Docker Compose agent has no Android SDK or Appium; run the agent natively on the host.

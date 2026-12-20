@@ -32,6 +32,7 @@ public sealed class ArtifactService(
             ArtifactKind.Screenshot => ($"screenshot-{now:yyyyMMdd-HHmmss}.png", "image/png"),
             ArtifactKind.BrowserLog => ("browser-console.json", "application/json"),
             ArtifactKind.ContainerLog => ("container.log", "text/plain"),
+            ArtifactKind.Logcat => ("logcat.txt", "text/plain"),
             ArtifactKind.Video => ("session.mp4", "video/mp4"),
             ArtifactKind.PlaywrightTrace => ($"trace-{now:yyyyMMdd-HHmmss}.zip", "application/zip"),
             _ => ("session.json", "application/json"),

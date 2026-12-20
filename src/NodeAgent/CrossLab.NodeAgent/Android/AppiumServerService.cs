@@ -381,10 +381,17 @@ public sealed partial class AppiumServerService : IAppiumServerService, IAsyncDi
 
         try
         {
+            var processEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(_android.SdkRoot) && _environment.DirectoryExists(_android.SdkRoot))
+            {
+                processEnv["ANDROID_SDK_ROOT"] = _android.SdkRoot;
+                processEnv["ANDROID_HOME"] = _android.SdkRoot;
+            }
+
             launched = _launcher.Start(
                 target.FileName,
                 args,
-                new Dictionary<string, string>(StringComparer.Ordinal),
+                processEnv,
                 _options.LogMaxLines);
 
             lock (_sync)

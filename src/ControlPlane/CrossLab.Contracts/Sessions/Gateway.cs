@@ -10,4 +10,8 @@ public static class GatewayRoutes
     public static string Viewer(Guid sessionId) => $"sessions/{sessionId}/vnc";
 
     public static string Playwright(Guid sessionId) => $"sessions/{sessionId}/pw";
+
+    public static string Appium(Guid sessionId, string path) => $"sessions/{sessionId}/appium/{path}";
+
+    public static string Android(Guid sessionId, string action) => $"sessions/{sessionId}/android/{action}";
 }

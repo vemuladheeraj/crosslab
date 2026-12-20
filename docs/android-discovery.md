@@ -14,7 +14,7 @@ All Android discovery code lives strictly inside `CrossLab.NodeAgent/Android/`. 
 | **Emulator executable & version** | `<sdk>/emulator/emulator(.exe)` (or `PATH`), plus `emulator -version` | `Available`, `Unavailable` |
 | **Installed platforms** | Enumerates `<sdk>/platforms/*` | `Available`, `Unavailable`, `Unknown` |
 | **System images** | Enumerates `<sdk>/system-images/<api>/<tag>/<abi>` | `Available`, `Unavailable`, `Unknown` |
-| **Existing AVD profiles** | `emulator -list-avds` (read-only), falling back to `*.ini` under `ANDROID_AVD_HOME` or `~/.android/avd` | `Available`, `Unavailable`, `Unknown` |
+| **Existing AVD profiles** | `emulator -list-avds` (read-only), falling back to `*.ini` under `ANDROID_AVD_HOME`, `ANDROID_USER_HOME/avd` or `~/.android/avd` | `Available`, `Unavailable`, `Unknown` |
 | **Host resources** | OS description, architecture, CPU count, total memory, available disk space | Always collected safely |
 | **Virtualization / hypervisor** | `emulator -accel-check`, with cautious OS fallback | `Available`, `Unavailable`, `Unsupported`, `Unknown` |
 
@@ -69,13 +69,14 @@ Absolute paths, usernames, environment variables, and raw machine details are **
   "Enabled": true,
   "SdkRoot": null,
   "ProbeTimeoutSeconds": 10,
+  "AvdCreateTimeoutSeconds": 120,
   "RefreshIntervalSeconds": 60
 }
 ```
 
 ## Current Limitations (Milestone 4.1)
 
-- No AVD creation/deletion, emulator lifecycle, or Appium session support yet (future Phase 4 milestones).
+- Discovery itself never creates AVDs; see [android-avd.md](android-avd.md) for AVD management (4.2.1). Emulator lifecycle and Appium sessions are future milestones.
 - Detailed counts/names (`platformIds`, `systemImageIds`, `avdNames`, `emulatorVersion`, free disk) are retained in `AndroidCapabilities.CurrentReport` inside the node agent and logged structurally, not yet sent over a dedicated API endpoint.
 - No macOS Hypervisor.framework probing yet.
 - Windows hypervisor detection does not inspect WMI/DISM without `emulator -accel-check`.

@@ -18,13 +18,14 @@ public sealed partial class AndroidHostDiscoveryService(
     private const int DefaultAdbPort = 5037;
 
     private readonly AndroidOptions _options = options.Value;
+    private readonly AndroidSdkLocator _locator = new(environment, runner, options.Value);
 
     public async Task<AndroidHostReport> DiscoverAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var timeout = TimeSpan.FromSeconds(Math.Clamp(_options.ProbeTimeoutSeconds, 1, 60));
 
-        var sdkRoot = ResolveSdkRoot();
+        var sdkRoot = _locator.ResolveSdkRoot();
         var host = new HostResourceSnapshot(
             environment.OperatingSystem,
             environment.Architecture,
@@ -37,12 +38,12 @@ public sealed partial class AndroidHostDiscoveryService(
             : new CapabilityCheckResult("sdk", AndroidCapabilityState.Unavailable, "Android SDK root was not found.",
                 "Set Agent:Android:SdkRoot, ANDROID_SDK_ROOT, or ANDROID_HOME.");
 
-        var adbPath = await ResolveExecutableAsync(sdkRoot, "platform-tools", "adb", timeout, cancellationToken).ConfigureAwait(false);
+        var adbPath = await _locator.ResolveExecutableAsync(sdkRoot, "platform-tools", "adb", timeout, cancellationToken).ConfigureAwait(false);
         var adb = adbPath is not null
             ? new CapabilityCheckResult("adb", AndroidCapabilityState.Available, "ADB executable detected.")
             : new CapabilityCheckResult("adb", AndroidCapabilityState.Unavailable, "ADB executable was not found.");
 
-        var emulatorPath = await ResolveExecutableAsync(sdkRoot, "emulator", "emulator", timeout, cancellationToken).ConfigureAwait(false);
+        var emulatorPath = await _locator.ResolveExecutableAsync(sdkRoot, "emulator", "emulator", timeout, cancellationToken).ConfigureAwait(false);
         string? emulatorVersion = null;
         CapabilityCheckResult emulator;
         if (emulatorPath is null)
@@ -79,86 +80,6 @@ public sealed partial class AndroidHostDiscoveryService(
             systemImageIds,
             avdNames,
             hypervisor);
-    }
-
-    private string? ResolveSdkRoot()
-    {
-        foreach (var candidate in CandidateSdkRoots())
-        {
-            if (!string.IsNullOrWhiteSpace(candidate) && environment.DirectoryExists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
-    private IEnumerable<string?> CandidateSdkRoots()
-    {
-        yield return _options.SdkRoot;
-        yield return environment.GetEnvironmentVariable("ANDROID_SDK_ROOT");
-        yield return environment.GetEnvironmentVariable("ANDROID_HOME");
-
-        if (environment.IsWindows)
-        {
-            var localAppData = environment.GetEnvironmentVariable("LOCALAPPDATA");
-            if (!string.IsNullOrWhiteSpace(localAppData))
-            {
-                yield return Path.Combine(localAppData, "Android", "Sdk");
-            }
-        }
-        else if (environment.IsLinux)
-        {
-            var home = environment.GetEnvironmentVariable("HOME");
-            if (!string.IsNullOrWhiteSpace(home))
-            {
-                yield return Path.Combine(home, "Android", "Sdk");
-            }
-
-            yield return Path.Combine("/opt", "android-sdk");
-        }
-    }
-
-    private async Task<string?> ResolveExecutableAsync(
-        string? sdkRoot, string subFolder, string baseName, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        var fileName = environment.IsWindows ? $"{baseName}.exe" : baseName;
-        if (sdkRoot is not null)
-        {
-            var direct = Path.Combine(sdkRoot, subFolder, fileName);
-            if (environment.FileExists(direct))
-            {
-                return direct;
-            }
-        }
-
-        // Fall back to PATH lookup without executing adb/emulator directly.
-        try
-        {
-            var lookupTool = environment.IsWindows ? "where" : "which";
-            var result = await runner.RunAsync(lookupTool, [baseName], timeout, cancellationToken).ConfigureAwait(false);
-            if (result.Succeeded)
-            {
-                var found = result.Output
-                    .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .FirstOrDefault();
-                if (!string.IsNullOrWhiteSpace(found))
-                {
-                    return found;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            // Lookup unavailable; treat executable as missing.
-        }
-
-        return null;
     }
 
     private async Task<(CapabilityCheckResult Check, string? Version)> ProbeEmulatorVersionAsync(
@@ -295,7 +216,7 @@ public sealed partial class AndroidHostDiscoveryService(
 
         try
         {
-            var avdHome = ResolveAvdHome();
+            var avdHome = _locator.ResolveAvdHome();
             if (avdHome is null || !environment.DirectoryExists(avdHome))
             {
                 return (new CapabilityCheckResult("avds", AndroidCapabilityState.Unavailable, "No existing AVD profiles found."), []);
@@ -313,20 +234,6 @@ public sealed partial class AndroidHostDiscoveryService(
         {
             return (new CapabilityCheckResult("avds", AndroidCapabilityState.Unknown, "Failed to enumerate AVD profiles.", Clip(ex.Message)), []);
         }
-    }
-
-    private string? ResolveAvdHome()
-    {
-        var explicitHome = environment.GetEnvironmentVariable("ANDROID_AVD_HOME");
-        if (!string.IsNullOrWhiteSpace(explicitHome))
-        {
-            return explicitHome;
-        }
-
-        var home = environment.IsWindows
-            ? environment.GetEnvironmentVariable("USERPROFILE")
-            : environment.GetEnvironmentVariable("HOME");
-        return !string.IsNullOrWhiteSpace(home) ? Path.Combine(home, ".android", "avd") : null;
     }
 
     private static CapabilityCheckResult AvdCheck(List<string> names) =>
@@ -520,7 +427,7 @@ public sealed partial class AndroidHostDiscoveryService(
         return null;
     }
 
-    private static string? Clip(string? value)
+    internal static string? Clip(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

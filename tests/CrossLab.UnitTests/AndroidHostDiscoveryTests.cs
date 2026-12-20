@@ -359,7 +359,11 @@ public sealed class AndroidHostDiscoveryTests
         public List<ProcessCall> Calls { get; } = [];
 
         public Task<CommandResult> RunAsync(
-            string fileName, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
+            string fileName,
+            IReadOnlyList<string> arguments,
+            IReadOnlyDictionary<string, string>? environment,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var call = new ProcessCall(fileName, arguments);

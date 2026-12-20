@@ -15,9 +15,10 @@ public class NodeAgentRuntimeTests
         Guid id, string action = SessionActions.Run, bool provisioned = false, string image = "selenium/standalone-chrome:1", string mode = "Automated") =>
         new(id, action, provisioned, "chrome", image, mode, 1.5, 2048, Now.AddMinutes(10), "runtime-secret");
 
-    private static DockerBrowserRuntime Runtime(FakeDocker docker, ContainerConnectivity connectivity = ContainerConnectivity.PublishedPort)
+    private static DockerBrowserRuntime Runtime(
+        FakeDocker docker, ContainerConnectivity connectivity = ContainerConnectivity.PublishedPort, string? egressProxy = null)
     {
-        var options = new RuntimeOptions { Connectivity = connectivity, SelfContainer = "agent" };
+        var options = new RuntimeOptions { Connectivity = connectivity, SelfContainer = "agent", EgressProxyContainer = egressProxy };
         options.AllowedImagePrefixes.Add("selenium/standalone-");
         options.Browsers.Add("chrome");
         return new DockerBrowserRuntime(
@@ -51,6 +52,50 @@ public class NodeAgentRuntimeTests
             .BuildRunCommand(Assignment(Guid.NewGuid()), "runtime-secret", 600);
 
         Assert.DoesNotContain("--publish", arguments);
+    }
+
+    [Fact]
+    public async Task With_an_egress_proxy_the_session_network_has_no_route_out()
+    {
+        var docker = new FakeDocker();
+        var runtime = Runtime(docker, ContainerConnectivity.Network, "proxy");
+        var id = Guid.NewGuid();
+
+        await runtime.StartAsync(Assignment(id), CancellationToken.None);
+        await runtime.RemoveAsync(id, CancellationToken.None);
+
+        var commands = docker.Commands.Select(c => string.Join(' ', c)).ToList();
+        var network = DockerBrowserRuntime.NetworkName(id);
+        Assert.Contains(commands, c => c.StartsWith("network create", StringComparison.Ordinal) && c.Contains("--internal", StringComparison.Ordinal));
+        Assert.Contains(commands, c => c.Contains("gateway_mode_ipv4=isolated", StringComparison.Ordinal));
+        Assert.Contains($"network connect --alias egress-proxy {network} proxy", commands);
+        Assert.Contains(commands, c => c.Contains("--env https_proxy=http://egress-proxy:3128", StringComparison.Ordinal));
+        Assert.Contains($"network disconnect --force {network} proxy", commands);
+    }
+
+    [Theory]
+    [InlineData("linux 29.1.0", true)]
+    [InlineData("linux 27.5.1", false)]
+    [InlineData("linux", false)]
+    public async Task Filtering_needs_an_engine_that_can_isolate_the_network(string server, bool available)
+    {
+        var docker = new FakeDocker { Result = new CommandResult(0, server, string.Empty) };
+
+        var capabilities = await Runtime(docker, ContainerConnectivity.Network, "proxy").DiscoverAsync(CancellationToken.None);
+
+        Assert.Equal(available, capabilities.Count > 0);
+    }
+
+    [Fact]
+    public async Task Without_an_egress_proxy_nothing_is_proxied()
+    {
+        var docker = new FakeDocker();
+
+        await Runtime(docker, ContainerConnectivity.Network).StartAsync(Assignment(Guid.NewGuid()), CancellationToken.None);
+
+        var commands = string.Join('\n', docker.Commands.Select(c => string.Join(' ', c)));
+        Assert.DoesNotContain("--internal", commands, StringComparison.Ordinal);
+        Assert.DoesNotContain("_proxy", commands, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

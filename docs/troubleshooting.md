@@ -10,5 +10,7 @@
 | `ExecutionFailed: the execution node stopped responding` | The agent stopped or lost the API for over a minute. |
 | API answers `400` to everything | The host name you used is not in `AllowedHosts` / `CROSSLAB_ALLOWED_HOSTS`. |
 | `An Application Control policy has blocked this file` | Windows Smart App Control blocks some freshly built, unsigned .NET files. Run through Docker (`docker compose up`, `docker compose --profile e2e run --rm --build e2e`), which needs no local binaries. |
+| A page shows `ERR_ACCESS_DENIED` or cannot be reached | The address is private and filtered. Add the host to `CROSSLAB_EGRESS_ALLOW` ([details](browser-runtime.md)). |
+| Every page fails after `egress-proxy` was recreated | Running sessions lost their proxy. Stop them and start new ones. |
 | Viewer shows *disconnected* | The session ended, or the API restarted. Use **Reconnect**. |
 | `dotnet run` API cannot authenticate to PostgreSQL | It defaults to port 5432. Set `ConnectionStrings__CrossLab` with your `POSTGRES_PORT`. |

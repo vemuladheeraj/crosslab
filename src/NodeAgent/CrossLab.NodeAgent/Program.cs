@@ -24,6 +24,9 @@ builder.Services.AddOptions<AgentOptions>()
 builder.Services.AddOptions<RuntimeOptions>()
     .Bind(builder.Configuration.GetSection(RuntimeOptions.SectionName))
     .ValidateDataAnnotations()
+    .Validate(
+        o => string.IsNullOrWhiteSpace(o.EgressProxyContainer) || o.Connectivity == ContainerConnectivity.Network,
+        "Agent:Runtime:EgressProxyContainer needs Connectivity=Network: published ports do not work on internal networks.")
     .ValidateOnStart();
 builder.Services.AddOptions<GatewayOptions>()
     .Bind(builder.Configuration.GetSection(GatewayOptions.SectionName))

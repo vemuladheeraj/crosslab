@@ -8,7 +8,7 @@ CrossLab does not reinvent browsers, emulators or WebDriver. It orchestrates pro
 
 ## What works today
 
-- **Browser sessions**: one hardened Selenium container and network per session, removed on stop, failure or expiry
+- **Browser sessions**: one hardened Selenium container and network per session, removed on stop, failure or expiry; browsers reach public sites only unless you allow a host
 - **Manual testing** in the dashboard through a live, interactive view
 - **Selenium tests** against `/wd/hub` with per-session credentials ([C# example](docs/selenium-csharp.md))
 - **Evidence**: screenshots, browser console log, container log, session history

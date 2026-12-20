@@ -33,6 +33,12 @@ public sealed class RuntimeOptions
     /// <summary>This agent's own container, for <see cref="ContainerConnectivity.Network"/>. Defaults to the host name.</summary>
     public string? SelfContainer { get; set; }
 
+    /// <summary>
+    /// A filtering proxy container. When set, session networks have no route out and this proxy is the
+    /// browser's only way to reach anything. Needs <see cref="ContainerConnectivity.Network"/>.
+    /// </summary>
+    public string? EgressProxyContainer { get; set; }
+
     [Range(128, 8192)]
     public int ShmSizeMb { get; set; } = 1024;
 

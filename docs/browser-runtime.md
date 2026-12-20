@@ -28,11 +28,28 @@ docker pull selenium/standalone-firefox:161.0.1-geckodriver-0.37.1-grid-4.55.0-2
 | `Browsers` | `chrome`, `firefox` | Advertised as `browser:<name>` when Docker runs Linux containers |
 | `AllowedImagePrefixes` | `selenium/standalone-` | Nothing else is ever run |
 | `Connectivity` | `PublishedPort` | `Network` when the agent is itself a container |
+| `EgressProxyContainer` | none (Compose: `crosslab-egress-proxy`) | Filter session traffic through this container. Needs `Network` connectivity and Docker Engine 28+ |
 | `ControlPlaneLeaseSeconds` | `60` | Remove all session containers after this long without the control plane |
 | `ReadinessTimeoutSeconds` | `120` | Time for the browser server to come up |
 | `ShmSizeMb`, `PidsLimit` | `1024`, `2048` | Container limits |
 
 `Agent:Gateway:ListenUrl` (default `http://127.0.0.1:5090`) is where the control plane reaches the node; set `AdvertisedUrl` when the address differs from the listen address.
+
+## Network access from session browsers
+
+In the Compose stack a browser reaches public sites only, through the `egress-proxy` service. To test an app on your machine or LAN, list its host in `.env`:
+
+```ini
+CROSSLAB_EGRESS_ALLOW=host.docker.internal 192.168.1.20
+```
+
+Then recreate the proxy while no sessions are running:
+
+```powershell
+docker compose up -d egress-proxy
+```
+
+Use `http://host.docker.internal:<port>` in the browser for an app on the Docker host; `localhost` there means the browser's own container. The app must accept that host name. Refused pages show `ERR_ACCESS_DENIED`.
 
 ## Cleanup guarantees
 

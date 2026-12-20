@@ -53,6 +53,9 @@ builder.Services.AddSingleton<IAndroidHostEnvironment, AndroidHostEnvironment>()
 builder.Services.AddSingleton<IAndroidHostDiscovery, AndroidHostDiscoveryService>();
 builder.Services.AddSingleton<AndroidCapabilities>();
 builder.Services.AddSingleton<IAvdProfileService, AvdProfileService>();
+builder.Services.AddSingleton<IEmulatorProcessLauncher, EmulatorProcessLauncher>();
+builder.Services.AddSingleton<IEmulatorProcessStore, EmulatorProcessStore>();
+builder.Services.AddSingleton<IEmulatorProcessService, EmulatorProcessService>();
 builder.Services.AddSingleton<SessionSupervisor>();
 builder.Services.AddHttpClient<IBrowserProbe, BrowserProbe>(http => http.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddHttpClient<ControlPlaneClient>((sp, http) =>

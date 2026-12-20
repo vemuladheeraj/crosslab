@@ -84,6 +84,8 @@ export interface AndroidSessionInfo {
   avdName: string
   emulatorInstanceId: string | null
   adbSerial: string | null
+  appiumSessionId?: string | null
+  appiumState?: string | null
 }
 
 export interface SessionDto {
@@ -133,12 +135,43 @@ export interface SessionEventDto {
 
 export interface ArtifactDto {
   id: string
-  kind: 'Screenshot' | 'BrowserLog' | 'ContainerLog' | 'Metadata' | 'Video' | 'PlaywrightTrace'
+  kind: 'Screenshot' | 'BrowserLog' | 'ContainerLog' | 'Metadata' | 'Video' | 'PlaywrightTrace' | 'Logcat'
   fileName: string
   contentType: string
   sizeBytes: number
   sha256: string
   createdAt: string
+}
+
+export interface AndroidAppInfoDto {
+  packageName: string
+  installed: boolean
+  versionName: string | null
+  versionCode: string | null
+  apkPath: string | null
+}
+
+export interface AndroidAppInstallResultDto {
+  installed: boolean
+  packageName: string | null
+  versionName: string | null
+  versionCode: string | null
+  sha256: string
+  sizeBytes: number
+  message: string | null
+}
+
+export interface AndroidAppActionResultDto {
+  succeeded: boolean
+  packageName: string
+  message: string
+}
+
+export interface AndroidRecordingStatusDto {
+  recording: boolean
+  state: string | null
+  fileName: string | null
+  startedAt: string | null
 }
 
 export type TestRunStatus = 'Running' | 'Completed' | 'Failed' | 'Aborted'

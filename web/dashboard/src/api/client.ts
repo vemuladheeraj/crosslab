@@ -1,4 +1,8 @@
 import type {
+  AndroidAppActionResultDto,
+  AndroidAppInfoDto,
+  AndroidAppInstallResultDto,
+  AndroidRecordingStatusDto,
   ArtifactDto,
   CompleteTestRunRequest,
   CreateSessionRequest,
@@ -42,6 +46,22 @@ async function postJson<T>(path: string, body?: unknown): Promise<T> {
   return data as T
 }
 
+async function deleteJson<T>(path: string): Promise<T> {
+  const response = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } })
+  const data: unknown = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(describeProblem(response.status, data))
+  return data as T
+}
+
+async function postFile<T>(path: string, file: File): Promise<T> {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await fetch(path, { method: 'POST', headers: { Accept: 'application/json' }, body: form })
+  const data: unknown = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(describeProblem(response.status, data))
+  return data as T
+}
+
 const sessionPath = (id: string) => `/api/v1/sessions/${encodeURIComponent(id)}`
 const nodePath = (id: string) => `/api/v1/nodes/${encodeURIComponent(id)}`
 const runPath = (id: string) => `/api/v1/runs/${encodeURIComponent(id)}`
@@ -80,6 +100,25 @@ export const api = {
   createSession: (request: CreateSessionRequest) => postJson<CreateSessionResponse>('/api/v1/sessions', request),
   stopSession: (id: string) => postJson<SessionDto>(`${sessionPath(id)}/stop`),
   screenshot: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/screenshots`),
+  installAndroidApk: (id: string, file: File) =>
+    postFile<AndroidAppInstallResultDto>(`${sessionPath(id)}/android/apps`, file),
+  launchAndroidApp: (id: string, packageName: string, activity?: string) =>
+    postJson<AndroidAppActionResultDto>(`${sessionPath(id)}/android/apps/launch`, {
+      packageName,
+      ...(activity ? { activity } : {}),
+    }),
+  terminateAndroidApp: (id: string, packageName: string) =>
+    postJson<AndroidAppActionResultDto>(`${sessionPath(id)}/android/apps/terminate`, { packageName }),
+  inspectAndroidApp: (id: string, packageName: string, signal?: AbortSignal) =>
+    getJson<AndroidAppInfoDto>(`${sessionPath(id)}/android/apps/${encodeURIComponent(packageName)}`, signal),
+  uninstallAndroidApp: (id: string, packageName: string) =>
+    deleteJson<AndroidAppActionResultDto>(`${sessionPath(id)}/android/apps/${encodeURIComponent(packageName)}`),
+  captureAndroidLogcat: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/android/logcat`),
+  androidRecordingStatus: (id: string, signal?: AbortSignal) =>
+    getJson<AndroidRecordingStatusDto>(`${sessionPath(id)}/android/recording`, signal),
+  startAndroidRecording: (id: string, maxDurationSeconds?: number) =>
+    postJson<AndroidRecordingStatusDto>(`${sessionPath(id)}/android/recording/start`, { maxDurationSeconds }),
+  stopAndroidRecording: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/android/recording/stop`),
   runs: (signal?: AbortSignal) => getJson<TestRunDto[]>('/api/v1/runs', signal),
   run: (id: string, signal?: AbortSignal) => getJson<TestRunDetailDto>(runPath(id), signal),
   createRun: (request: CreateTestRunRequest) => postJson<TestRunDto>('/api/v1/runs', request),

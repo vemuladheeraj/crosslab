@@ -105,11 +105,35 @@ internal static class SessionEndpoints
     }
 
     private static async Task<Results<Ok<ArtifactDto>, NotFound, ProblemHttpResult>> CaptureScreenshotAsync(
-        Guid id, SessionService sessions, CancellationToken ct)
+        Guid id, SessionService sessions, IHttpClientFactory clients, CancellationToken ct)
     {
-        if (await sessions.GetAsync(id, ct) is null)
+        var session = await sessions.GetAsync(id, ct);
+        if (session is null)
         {
             return TypedResults.NotFound();
+        }
+
+        if (string.Equals(session.Engine, nameof(SessionEngine.Android), StringComparison.OrdinalIgnoreCase))
+        {
+            var target = await sessions.FindLiveTargetAsync(id, ct);
+            if (target is null)
+            {
+                return TypedResults.Problem(
+                    "No screenshot is available. The Android session must be ready on a node with a live gateway.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            var png = await AndroidSessionEndpoints.TryCaptureScreenshotAsync(id, target, clients, ct);
+            if (png is null)
+            {
+                return TypedResults.Problem(
+                    "Could not capture a screenshot from the Android emulator.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            return await sessions.UploadArtifactAsync(id, ArtifactKind.Screenshot, png, null, ct) is { } shot
+                ? TypedResults.Ok(shot)
+                : TypedResults.Problem("Could not store screenshot artifact.", statusCode: StatusCodes.Status500InternalServerError);
         }
 
         return await sessions.CaptureScreenshotAsync(id, ct) is { } artifact
@@ -122,12 +146,15 @@ internal static class SessionEndpoints
     private static async Task<Results<Ok<SessionConnectionDto>, NotFound, ProblemHttpResult>> ConnectAsync(
         Guid id, SessionService sessions, ViewerTickets tickets, HttpContext http, CancellationToken ct)
     {
-        if (await sessions.GetAsync(id, ct) is null)
+        var session = await sessions.GetAsync(id, ct);
+        if (session is null)
         {
             return TypedResults.NotFound();
         }
 
-        if (await sessions.FindLiveTargetAsync(id, ct) is not { } target)
+        // Android sessions have a gateway for automation, but no screen to watch.
+        if (string.Equals(session.Engine, nameof(SessionEngine.Android), StringComparison.OrdinalIgnoreCase)
+            || await sessions.FindLiveTargetAsync(id, ct) is not { } target)
         {
             return TypedResults.Problem("The session has no live browser.", statusCode: StatusCodes.Status409Conflict);
         }

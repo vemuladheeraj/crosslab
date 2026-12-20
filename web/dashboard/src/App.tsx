@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api/client'
 import type { CreateSessionResponse } from './api/types'
+import { StatusBadge } from './components/StatusBadge'
 import { parseRoute } from './lib/sessions'
 import { usePolling } from './lib/usePolling'
 import { Environments } from './pages/Environments'
@@ -13,19 +14,23 @@ import { Sessions } from './pages/Sessions'
 
 const links = [
   { href: '#/', label: 'Overview', pages: ['overview'] },
-  { href: '#/environments', label: 'Environments', pages: ['environments'] },
   { href: '#/sessions', label: 'Sessions', pages: ['sessions', 'session', 'new'] },
   { href: '#/runs', label: 'Runs', pages: ['runs', 'run'] },
+  { href: '#/environments', label: 'Environments', pages: ['environments'] },
 ]
 
 export function App() {
   const info = usePolling(api.systemInfo, 30_000)
+  const health = usePolling(api.readiness, 5000)
   const [route, setRoute] = useState(() => parseRoute(window.location.hash))
   // Kept in memory only: the access token is never written to browser storage.
   const [created, setCreated] = useState<CreateSessionResponse>()
 
   useEffect(() => {
-    const update = () => setRoute(parseRoute(window.location.hash))
+    const update = () => {
+      setRoute(parseRoute(window.location.hash))
+      window.scrollTo(0, 0)
+    }
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
@@ -35,35 +40,44 @@ export function App() {
     window.location.hash = `#/sessions/${response.session.id}`
   }
 
+  const status = health.error ? 'Unreachable' : health.data?.status
+
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <img src="/logo.png" alt="" className="size-12" />
-            <div>
-              <h1 className="text-lg font-semibold">CrossLab</h1>
-              <p className="text-xs text-slate-500">Self-hosted browser &amp; device testing</p>
-            </div>
-          </div>
-          <nav className="flex gap-1">
-            {links.map((l) => (
+    <div className="min-h-screen lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
+      <aside className="bg-rail text-rail-ink lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+        <div className="flex items-center justify-between gap-3 px-4 pt-3 lg:px-5 lg:pt-5">
+          <a href="#/" className="flex items-center gap-2.5 text-base font-semibold text-white">
+            <img src="/logo.png" alt="" className="size-10" />
+            CrossLab
+          </a>
+          <div className="lg:hidden">{status && status !== 'Healthy' && <RailStatus status={status} />}</div>
+        </div>
+        <nav aria-label="Main" className="flex overflow-x-auto px-2 py-2 lg:mt-6 lg:flex-col lg:gap-0.5 lg:px-3 lg:py-0">
+          {links.map((l) => {
+            const current = l.pages.includes(route.page)
+            return (
               <a
                 key={l.href}
                 href={l.href}
-                className={`rounded-lg px-3 py-1.5 text-sm font-medium ${l.pages.includes(route.page) ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                aria-current={current ? 'page' : undefined}
+                className={`rounded px-2.5 py-2.5 whitespace-nowrap lg:py-2 ${current ? 'bg-rail-raised font-medium text-white' : 'hover:text-white'}`}
               >
                 {l.label}
               </a>
-            ))}
-          </nav>
-          <div className="text-right text-xs text-slate-500">
-            {info.data ? `v${info.data.version} · ${info.data.environment}` : info.error ? 'disconnected' : 'connecting…'}
-          </div>
+            )
+          })}
+        </nav>
+        <div className="mt-auto hidden space-y-1 px-5 pb-5 text-[0.8125rem] lg:block">
+          <div className="text-white">{status ? <RailStatus status={status} /> : 'Connecting…'}</div>
+          {info.data && (
+            <div>
+              Version {info.data.version}, {info.data.environment.toLowerCase()}
+            </div>
+          )}
         </div>
-      </header>
+      </aside>
 
-      <main className="mx-auto max-w-7xl space-y-8 px-6 py-8">
+      <main className="w-full max-w-[84rem] min-w-0 space-y-10 px-4 py-6 sm:px-8 lg:px-10 lg:py-9">
         {route.page === 'overview' && <Overview />}
         {route.page === 'environments' && <Environments />}
         {route.page === 'sessions' && <Sessions />}
@@ -75,5 +89,14 @@ export function App() {
         )}
       </main>
     </div>
+  )
+}
+
+/** The rail is dark in both themes, so the badge needs the dark status colours there. */
+function RailStatus({ status }: { status: string }) {
+  return (
+    <span className="rail-status">
+      <StatusBadge status={status} />
+    </span>
   )
 }

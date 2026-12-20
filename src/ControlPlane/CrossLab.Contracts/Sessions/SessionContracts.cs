@@ -33,9 +33,14 @@ public sealed record CreateSessionRequest(
 
 /// <summary>
 /// The emulator behind an Android session. The serial identifies it on its node only; clients are not
-/// given ADB access.
+/// given ADB access, and UiAutomator2 system ports are never exposed publicly.
 /// </summary>
-public sealed record AndroidSessionInfo(string AvdName, Guid? EmulatorInstanceId = null, string? AdbSerial = null);
+public sealed record AndroidSessionInfo(
+    string AvdName,
+    Guid? EmulatorInstanceId = null,
+    string? AdbSerial = null,
+    string? AppiumSessionId = null,
+    string? AppiumState = null);
 
 /// <summary>
 /// Returned once on creation. <see cref="AccessToken"/>, <see cref="WebDriverUrl"/> and

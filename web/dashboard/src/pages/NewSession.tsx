@@ -1,11 +1,10 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { CreateSessionResponse, EnvironmentDto, SessionMode, TestRunDto } from '../api/types'
-import { Empty, ErrorBox, Polled, Section, buttonClass, cardClass } from '../components/ui'
+import { Empty, ErrorBox, PageHeader, Polled, buttonClass, fieldClass, secondaryButtonClass } from '../components/ui'
 import { androidEnvironment, listAndroidAvds } from '../lib/android'
+import { formatMemory } from '../lib/format'
 import { usePolling } from '../lib/usePolling'
-
-const fieldClass = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm'
 
 type OnCreated = (created: CreateSessionResponse) => void
 
@@ -16,7 +15,8 @@ export function NewSession({ environmentId, onCreated }: { environmentId?: strin
   const avds = listAndroidAvds(nodes.data ?? [])
 
   return (
-    <Section title="New session">
+    <>
+      <PageHeader title="New session" back={{ href: '#/sessions', label: 'All sessions' }} />
       <Polled state={environments}>
         {(data) => {
           const available = [...data.filter((e) => e.available), ...(avds.length > 0 ? [androidEnvironment] : [])]
@@ -29,7 +29,7 @@ export function NewSession({ environmentId, onCreated }: { environmentId?: strin
           )
         }}
       </Polled>
-    </Section>
+    </>
   )
 }
 
@@ -94,62 +94,77 @@ function Form({
   }
 
   return (
-    <form onSubmit={submit} className={`max-w-xl space-y-4 p-4 ${cardClass}`}>
-      {error && <ErrorBox>{error}</ErrorBox>}
-      <label className="block text-sm font-medium">
-        Browser or device
-        <select className={fieldClass} value={environment.id} onChange={(e) => setSelected(e.target.value)}>
+    <form onSubmit={submit} className="max-w-4xl divide-y divide-line border-y border-line">
+      <Group title="Browser or device" hint="Only what your online nodes can run now.">
+        <fieldset className="divide-y divide-line rounded border border-line-strong">
+          <legend className="sr-only">Browser or device</legend>
           {environments.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.engine === 'Android' ? e.displayName : `${e.displayName} (${e.engine}) — version ${e.browserVersion}`}
-            </option>
+            <label key={e.id} className="flex cursor-pointer items-baseline gap-3 px-3 py-2.5 has-checked:bg-raised">
+              <input
+                type="radio"
+                name="environment"
+                className="translate-y-0.5 accent-ink"
+                checked={e.id === environment.id}
+                onChange={() => setSelected(e.id)}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{e.displayName}</span> <span className="text-ink-soft">{e.browserVersion}</span>
+              </span>
+              <span className="text-ink-soft">{e.engine}</span>
+            </label>
           ))}
-        </select>
-      </label>
-      {isAndroid && (
-        <label className="block text-sm font-medium">
-          Android virtual device
-          <select className={fieldClass} value={avd} onChange={(e) => setSelectedAvd(e.target.value)}>
-            {avds.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="block text-sm font-medium">
-        Mode
-        <select
-          className={fieldClass}
-          value={effectiveMode}
-          disabled={!isSelenium}
-          onChange={(e) => setMode(e.target.value as SessionMode)}
-        >
-          {isSelenium && <option value="Manual">Manual — use the browser here</option>}
-          <option value="Automated">
+        </fieldset>
+        {isAndroid && (
+          <Field label="Virtual device">
+            <select className={fieldClass} value={avd} onChange={(e) => setSelectedAvd(e.target.value)}>
+              {avds.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </Group>
+
+      <Group title="How you will use it">
+        {isSelenium ? (
+          <>
+            <fieldset className="space-y-3">
+              <legend className="sr-only">Mode</legend>
+              <Choice type="radio" checked={mode === 'Manual'} onChange={() => setMode('Manual')} title="Manual">
+                Use the browser here, in a live view.
+              </Choice>
+              <Choice type="radio" checked={mode === 'Automated'} onChange={() => setMode('Automated')} title="Automated">
+                Connect a Selenium test with the WebDriver URL you get next.
+              </Choice>
+            </fieldset>
+            <Choice type="checkbox" checked={recordVideo} onChange={setRecordVideo} title="Record video">
+              Watch or download it when the session ends.
+            </Choice>
+          </>
+        ) : (
+          <p>
             {isAndroid
-              ? 'Automated — emulator only, no remote access yet'
-              : isPlaywright
-                ? 'Automated — connect a Playwright client'
-                : 'Automated — connect a Selenium test'}
-          </option>
-        </select>
-      </label>
-      {isSelenium && (
-        <label className="flex items-center gap-2 text-sm font-medium">
+              ? 'Automated only. The emulator starts, but there is no remote access to it yet.'
+              : 'Automated only. Connect a Playwright client with the endpoint you get next.'}
+          </p>
+        )}
+        <Field label="Stop after (minutes)">
           <input
-            type="checkbox"
-            checked={recordVideo}
-            onChange={(e) => setRecordVideo(e.target.checked)}
-            className="size-4 rounded border-slate-300"
+            className={`${fieldClass} max-w-32`}
+            type="number"
+            min={1}
+            max={240}
+            required
+            value={timeout}
+            onChange={(e) => setTimeoutMinutes(Number(e.target.value))}
           />
-          Record session video (MP4)
-        </label>
-      )}
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block text-sm font-medium">
-          Test name (optional)
+        </Field>
+      </Group>
+
+      <Group title="Labels" hint="Optional. They make the session easier to find later.">
+        <Field label="Test name">
           <input
             className={fieldClass}
             type="text"
@@ -158,72 +173,118 @@ function Form({
             value={testName}
             onChange={(e) => setTestName(e.target.value)}
           />
-        </label>
-        <label className="block text-sm font-medium">
-          Test run (optional)
-          <select className={fieldClass} value={testRunId} onChange={(e) => setTestRunId(e.target.value)}>
-            <option value="">None</option>
-            {runs.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name} ({r.status})
-              </option>
-            ))}
-          </select>
-        </label>
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Test run">
+            <select className={fieldClass} value={testRunId} onChange={(e) => setTestRunId(e.target.value)}>
+              <option value="">None</option>
+              {runs.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({r.status.toLowerCase()})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Tags, separated by commas">
+            <input className={fieldClass} type="text" placeholder="smoke, checkout" value={tags} onChange={(e) => setTags(e.target.value)} />
+          </Field>
+        </div>
+      </Group>
+
+      <Group
+        title="Size"
+        hint={`Leave empty for the default: ${environment.cpu} CPUs and ${formatMemory(environment.memoryMb)}.`}
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="CPUs">
+            <input
+              className={fieldClass}
+              type="number"
+              min={isAndroid ? 1 : 0.5}
+              max={8}
+              step={isAndroid ? 1 : 0.5}
+              placeholder={String(environment.cpu)}
+              value={cpu}
+              onChange={(e) => setCpu(e.target.value)}
+            />
+          </Field>
+          <Field label="Memory (MB)">
+            <input
+              className={fieldClass}
+              type="number"
+              min={1024}
+              max={16384}
+              step={256}
+              placeholder={String(environment.memoryMb)}
+              value={memory}
+              onChange={(e) => setMemory(e.target.value)}
+            />
+          </Field>
+        </div>
+      </Group>
+
+      <div className="space-y-4 py-6 md:pl-[17rem]">
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <div className="flex gap-2">
+          <button type="submit" className={buttonClass} disabled={busy}>
+            {busy ? 'Creating…' : 'Create session'}
+          </button>
+          <a className={secondaryButtonClass} href="#/sessions">
+            Cancel
+          </a>
+        </div>
       </div>
-      <label className="block text-sm font-medium">
-        Tags (optional, comma-separated)
-        <input
-          className={fieldClass}
-          type="text"
-          placeholder="smoke, checkout"
-          value={tags}
-          onChange={(e) => setTags(e.target.value)}
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        Timeout (minutes)
-        <input
-          className={fieldClass}
-          type="number"
-          min={1}
-          max={240}
-          required
-          value={timeout}
-          onChange={(e) => setTimeoutMinutes(Number(e.target.value))}
-        />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block text-sm font-medium">
-          CPU limit
-          <input
-            className={fieldClass}
-            type="number"
-            min={isAndroid ? 1 : 0.5}
-            max={8}
-            step={isAndroid ? 1 : 0.5}
-            placeholder={String(environment.cpu)}
-            value={cpu}
-            onChange={(e) => setCpu(e.target.value)}
-          />
-        </label>
-        <label className="block text-sm font-medium">
-          Memory (MB)
-          <input
-            className={fieldClass}
-            type="number"
-            min={1024}
-            max={16384}
-            step={256}
-            placeholder={String(environment.memoryMb)}
-            value={memory}
-            onChange={(e) => setMemory(e.target.value)}
-          />
-        </label>
-      </div>
-      <button type="submit" className={buttonClass} disabled={busy}>
-        {busy ? 'Creating…' : 'Create session'}
-      </button>
     </form>
+  )
+}
+
+function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-x-8 gap-y-4 py-6 md:grid-cols-[15rem_minmax(0,1fr)]">
+      <div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        {hint && <p className="mt-1 text-ink-soft">{hint}</p>}
+      </div>
+      <div className="min-w-0 space-y-5">{children}</div>
+    </section>
+  )
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="font-medium">{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function Choice({
+  type,
+  checked,
+  onChange,
+  title,
+  children,
+}: {
+  type: 'radio' | 'checkbox'
+  checked: boolean
+  onChange: (checked: boolean) => void
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <label className="flex cursor-pointer items-baseline gap-3">
+      <input
+        type={type}
+        name={type === 'radio' ? 'mode' : undefined}
+        className="translate-y-0.5 accent-ink"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        <span className="font-medium">{title}</span>
+        <span className="block text-ink-soft">{children}</span>
+      </span>
+    </label>
   )
 }

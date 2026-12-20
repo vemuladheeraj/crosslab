@@ -25,7 +25,8 @@ public sealed record SessionReport(
     string? Message = null,
     string? WebDriverSessionId = null,
     string? ContainerLog = null,
-    AndroidSessionInfo? Android = null);
+    AndroidSessionInfo? Android = null,
+    int? SystemPort = null);
 
 /// <summary>Sent by a node every few seconds: what happened since the last sync.</summary>
 public sealed record NodeSyncRequest(IReadOnlyList<SessionReport> Reports);

@@ -1,4 +1,5 @@
 import type { SessionDto, SessionState } from '../api/types'
+import { browserName } from './labels'
 
 const FAILED: SessionState[] = ['AllocationFailed', 'StartupFailed', 'ExecutionFailed', 'TimedOut']
 const ENDED: SessionState[] = [...FAILED, 'Completed', 'Cancelled']
@@ -11,7 +12,10 @@ export const isLive = (state: SessionState) => state === 'Ready' || state === 'R
 export const canStop = (state: SessionState) => isPending(state) || isLive(state)
 
 export const sessionTitle = (session: SessionDto) =>
-  session.android ? `Android · ${session.android.avdName}` : `${session.browser} ${session.browserVersion}`
+  session.android ? `Android · ${session.android.avdName}` : `${browserName(session.browser)} ${session.browserVersion}`
+
+/** The test's name when it has one, otherwise the browser or device. */
+export const sessionName = (session: SessionDto) => session.testName || sessionTitle(session)
 
 export function countSessions(sessions: SessionDto[]) {
   return {
@@ -20,6 +24,18 @@ export function countSessions(sessions: SessionDto[]) {
     failed: sessions.filter((s) => isFailed(s.state)).length,
   }
 }
+
+export type Outcome = 'passed' | 'failed' | 'cancelled' | 'open'
+
+export function sessionOutcome(state: SessionState): Outcome {
+  if (isFailed(state)) return 'failed'
+  if (state === 'Completed') return 'passed'
+  return state === 'Cancelled' ? 'cancelled' : 'open'
+}
+
+/** CPU reserved on one node by sessions that have not ended. */
+export const reservedCpu = (sessions: SessionDto[], nodeId: string) =>
+  sessions.filter((s) => s.nodeId === nodeId && !isEnded(s.state)).reduce((sum, s) => sum + s.cpu, 0)
 
 /** "45s", "12m 05s", "2h 03m". */
 export function formatDuration(from: string, to: string | null, now: Date = new Date()): string {

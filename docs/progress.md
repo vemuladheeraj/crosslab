@@ -34,7 +34,7 @@ CrossLab is an open-source, self-hosted browser and device testing platform. It 
 ### Phase 2 Gaps Finished
 - **Microsoft Edge** environment (`selenium/standalone-edge:4.55.0-20261212`) and `MicrosoftEdge` / `ms:edgeOptions` probe support
 - **Final evidence on timeout**: `SessionCoordinator` now captures metadata, final screenshot, and browser console log when a live session expires on an online node
-- **Node draining**: `POST /api/v1/nodes/{id}/drain` and `/undrain`, plus Drain/Resume buttons in the dashboard (`NodesTable.tsx`)
+- **Node draining**: `POST /api/v1/nodes/{id}/drain` and `/undrain`, plus Drain/Resume buttons in the dashboard (`NodeList.tsx`)
 - **Artifact retention unit tests**: verified `ArtifactService.ApplyRetentionAsync` removes expired artifacts cleanly
 
 ### Phase 3 — Playwright & Evidence
@@ -106,8 +106,23 @@ CrossLab is an open-source, self-hosted browser and device testing platform. It 
   - **Milestone 4.3.1 — Appium server & UiAutomator2 driver management**: optional loopback-bound Appium management (`Agent:Android:Appium:Enabled = false` by default), reusing existing process/table/redaction abstractions; see [docs/android-appium.md](android-appium.md)
     - Discovers Node.js, npm, Appium (no shell; resolves Windows shims to JS entrypoint), version, and UiAutomator2 driver with semver compatibility check; never auto-installs or upgrades
     - Single managed loopback server per node with `/status` readiness & health monitoring, ownership-guarded `appium-server-process.json` restart recovery, privacy-safe `android:appium:*` tags, and compact dashboard pills
-    - Verified: 277 unit (24 new Appium tests), 39 integration, 24 dashboard tests, EF model check, `docker compose config`; live Windows validation passed (`Node 26.8.2`, `Appium 4.1.0`, `UiAutomator2 10.8.5`, `/status`, restart recovery); Linux live Appium pending (no native `node`/`appium` in WSL2)
-  - Later milestones: UiAutomator2 sessions, Appium gateway, APK install, logcat, screen recording, manual control
+    - Verified: 277 unit (24 new Appium tests), 39 integration, 24 dashboard tests, EF model check, `docker compose config`; live Windows validation passed (`Node 26.8.2`, `Appium 4.1.0`, `UiAutomator2 10.8.5`, `/status`, restart recovery)
+  - **Milestone 4.3.2 — UiAutomator2 session lifecycle & Appium WebDriver gateway**: managed UiAutomator2 sessions through the existing two-hop YARP `/wd/hub` gateway; migration `20261220173316_AppiumSessions` (3 nullable columns: `appium_session_id`, `system_port`, `appium_state`); see [docs/android-appium.md](android-appium.md)
+    - Shared `AppiumCapabilityValidator`, unique TCP-verified `UiAutomator2SystemPortAllocator` (`appium-session-ports.json`, never exposed publicly), strict 6-step cleanup order, least-privilege `RuntimeSecret` (sent only to `android:appium:enabled` nodes), and dashboard `SessionDetail` Appium status/URL display
+    - Verified: 300 unit, 40 integration (incl. new `AppiumGatewayTests`), 38 dashboard tests, Linux `dotnet format --verify-no-changes` (`LINUX_FORMAT_OK`), EF Core migration applied on PostgreSQL 17, `docker compose config`
+    - Live Windows validation passed (`Appium 4.1.0`, `UiAutomator2 10.8.5`, Android TV API 36, `Ready` in `76.1 s`, `GET /wd/hub/session/{id}/window/rect` → `1920x1080`, override `400`, unauth `401`, cross-session/admin `404`, `DELETE` cleanup `4.14 s`, `0` leftover processes/ports)
+  - **Milestone 4.3.3 — APK management, real automation, evidence & dashboard (Phase 4 Completion)**: complete; see [docs/android-apps-and-evidence.md](android-apps-and-evidence.md)
+    - **APK upload & app lifecycle**: `ApkValidator` (size limit, ZIP `PK\x03\x04`, `AndroidManifest.xml` check without extraction, SHA-256), `AndroidAppNameValidator`, `AndroidAppService` (`aapt2` badging + `pm list` diff fallback, GUID temp APK dir cleaned in `finally`), and REST endpoints under `/api/v1/sessions/{id}/android/apps*` (install/update, launch, terminate, inspect, uninstall)
+    - **Evidence**: `ArtifactKind.Logcat`, `AndroidEvidenceService` (Appium W3C screenshot with ADB `screencap` fallback, redacted bounded Logcat, controlled `screenrecord` MP4 with `pkill -INT -f <uniqueTag>` and `ftyp` check), automatic best-effort recording/Logcat upload in `AndroidSessionSupervisor.CleanUpAsync`, and `POST /api/v1/sessions/{id}/screenshots` support for Android
+    - **Samples**: deterministic demo APK (`samples/android-demo-app/`, `com.crosslab.demo`) and standalone `samples/CrossLab.AppiumSample` (`Appium.WebDriver 9.1.0`)
+    - **Dashboard**: live Android `Take screenshot`, `Capture Logcat`, `Start/Stop recording`, and `Android apps` panel (APK upload/install, package/activity, launch, terminate, inspect, uninstall) in `SessionDetail.tsx`; `Logcat` label in `labels.ts`
+    - **Live bug fix**: `AppiumServerService` now forwards `ANDROID_SDK_ROOT` and `ANDROID_HOME` to the Appium child process when `Agent:Android:SdkRoot` is configured
+    - **Verified**: `dotnet build` **0 warnings / 0 errors**, `322/322` unit tests, `41/41` API integration tests, `38/38` dashboard tests + typecheck + build, Linux `dotnet format --verify-no-changes` exit 0, EF Core no pending model changes, `docker compose config --quiet` exit 0
+    - **Live Windows validation passed**: `CrossLab.AppiumSample` (`Appium.WebDriver 9.1.0`, `1920x1080`, `com.crosslab.demo/.MainActivity`, `'Hello CrossLab'` → `'Tapped 1 times'`, screenshot `25,915` B, Logcat `364,341` B, `driver.Quit()` cleanup) and full API pass (`Ready` in `106.9 s`, APK install/inspect/launch/terminate/uninstall, API screenshot `26,324` B, `screenrecord` MP4 `171,948` B `ftyp`, `Completed`/`Done` in `4.1 s`, `0` leftovers)
+    - **Deferred**: live screen streaming & interactive remote control (deferred — see [docs/android-apps-and-evidence.md](android-apps-and-evidence.md#interactive-live-screen-streaming-deferred))
+  - **Phase 4 release gate** (2026-12-20): browser regression, live Linux Appium validation and security review
+    - **Fixed**: Appium commands that reached the node host (`AppiumCommandGuard`), host paths in Appium errors, APKs over 30 MB (node) and 128 MB (API) refused below the 200 MiB limit, viewer credentials issued for Android sessions, and the missing reason when a recording fails
+    - **Verified**: 361 unit and 43 integration tests on Windows and Linux, 38 dashboard tests, 6 browser and 3 Android E2E tests, EF model check, Linux format check, `docker compose config`
 - **Phase 5 — Hybrid fleet & Security**: TLS between clients, control plane, and nodes; user authentication & roles; multi-instance API support
 - **Later ideas**: macOS nodes, Safari, iOS simulators, Kubernetes deployment
 

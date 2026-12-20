@@ -79,4 +79,7 @@ public sealed class ArtifactOptions
 
     [Range(1024, 500 * 1024 * 1024)]
     public int MaxVideoSizeBytes { get; set; } = 100 * 1024 * 1024;
+
+    [Range(1024, 500 * 1024 * 1024)]
+    public int MaxApkSizeBytes { get; set; } = 200 * 1024 * 1024;
 }

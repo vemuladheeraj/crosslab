@@ -43,6 +43,7 @@ public enum ArtifactKind
     Metadata,
     Video,
     PlaywrightTrace,
+    Logcat,
 }
 
 public enum TestRunStatus

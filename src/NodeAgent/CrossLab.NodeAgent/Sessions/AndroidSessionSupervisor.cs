@@ -7,6 +7,14 @@ using Microsoft.Extensions.Options;
 
 namespace CrossLab.NodeAgent.Sessions;
 
+/// <summary>A live Android session exposed to the authenticated node gateway.</summary>
+public sealed record LiveAndroidSession(
+    Guid SessionId,
+    Guid InstanceId,
+    string AdbSerial,
+    string AvdName,
+    string RuntimeSecret);
+
 /// <summary>
 /// The Android counterpart of <see cref="SessionSupervisor"/>. One background task per session reserves
 /// resources, starts an emulator, waits for Android and then watches it. Reconciling never waits for an
@@ -20,7 +28,11 @@ public sealed partial class AndroidSessionSupervisor(
     AndroidResourceReservations reservations,
     IOptions<AndroidOptions> options,
     TimeProvider clock,
-    ILogger<AndroidSessionSupervisor> logger)
+    ILogger<AndroidSessionSupervisor> logger,
+    IAppiumSessionService? appiumSessions = null,
+    IAppiumServerService? appiumServer = null,
+    IAndroidAppService? apps = null,
+    IAndroidEvidenceService? evidence = null)
 {
     /// <summary>How often the state kept by the readiness service is read. This runs no command.</summary>
     internal static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(1);
@@ -44,6 +56,14 @@ public sealed partial class AndroidSessionSupervisor(
         /// <summary>The only emulator this session may stop.</summary>
         public Guid? InstanceId { get; set; }
 
+        public string? AdbSerial { get; set; }
+
+        public string? AvdName { get; set; }
+
+        public string? RuntimeSecret { get; set; }
+
+        public volatile bool AcceptingCommands;
+
         public string? Log { get; set; }
 
         public bool CleanedUp { get; set; }
@@ -56,7 +76,26 @@ public sealed partial class AndroidSessionSupervisor(
     private bool _shuttingDown;
     private volatile bool _recovered;
 
+    /// <summary>Uploads captured Android evidence artifacts (Logcat, finalized recordings) to the control plane.</summary>
+    public Func<Guid, string, byte[], string, CancellationToken, Task>? ArtifactUploader { get; set; }
+
     public bool HasSessions => !_sessions.IsEmpty;
+
+    public LiveAndroidSession? FindLiveSession(Guid sessionId) =>
+        _sessions.TryGetValue(sessionId, out var tracked)
+        && tracked.AcceptingCommands
+        && !tracked.CleanedUp
+        && tracked.InstanceId is { } instanceId
+        && !string.IsNullOrEmpty(tracked.AdbSerial)
+        && !string.IsNullOrEmpty(tracked.AvdName)
+        && !string.IsNullOrEmpty(tracked.RuntimeSecret)
+            ? new LiveAndroidSession(sessionId, instanceId, tracked.AdbSerial, tracked.AvdName, tracked.RuntimeSecret)
+            : null;
+
+    public AppiumManagedSession? FindLiveAppium(Guid sessionId) =>
+        _sessions.TryGetValue(sessionId, out var tracked) && tracked.AcceptingCommands
+            ? appiumSessions?.FindLive(sessionId)
+            : null;
 
     public List<SessionReport> TakeReports(int max)
     {
@@ -254,6 +293,8 @@ public sealed partial class AndroidSessionSupervisor(
             // Bounded by its own timeout. Cancelling it would lose the id that a later stop needs.
             CancellationToken.None).ConfigureAwait(false);
         tracked.InstanceId = started.Instance?.InstanceId;
+        tracked.AvdName = profile.Name;
+        tracked.RuntimeSecret = assignment.RuntimeSecret;
         cancellationToken.ThrowIfCancellationRequested();
         if (!started.Succeeded)
         {
@@ -273,18 +314,63 @@ public sealed partial class AndroidSessionSupervisor(
             return Describe("Android did not become ready.", diagnostic?.Message, diagnostic?.Detail);
         }
 
-        _reports.Enqueue(new SessionReport(id, SessionPhases.Ready, Android: InfoOf(started.Instance)));
-        LogReady(id, booted.Health!.AdbSerial);
-        return await WatchAsync(instanceId, cancellationToken).ConfigureAwait(false);
+        var serial = booted.Health!.AdbSerial;
+        tracked.AdbSerial = serial;
+        string? appiumSessionId = null;
+        string? appiumState = null;
+        int? systemPort = null;
+        if (_options.Appium.Enabled && appiumSessions is not null)
+        {
+            if (string.IsNullOrEmpty(serial))
+            {
+                return "The emulator's ADB serial is unknown, so a UiAutomator2 session cannot be created.";
+            }
+
+            if (string.IsNullOrWhiteSpace(assignment.RuntimeSecret))
+            {
+                return "This session is missing its runtime secret for Appium authorization.";
+            }
+
+            _reports.Enqueue(new SessionReport(
+                id, SessionPhases.Starting, "Creating UiAutomator2 session.",
+                Android: InfoOf(started.Instance, appiumState: "Creating")));
+
+            var created = await appiumSessions
+                .CreateAsync(id, instanceId, profile.Name, serial, profile.ApiLevel, assignment.RuntimeSecret, cancellationToken)
+                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!created.Succeeded)
+            {
+                var err = created.Error;
+                return Describe("Appium did not create the UiAutomator2 session.", err?.Message, err?.Detail);
+            }
+
+            appiumSessionId = created.Session!.AppiumSessionId;
+            systemPort = created.Session.SystemPort;
+            appiumState = "Ready";
+        }
+
+        tracked.AcceptingCommands = true;
+        _reports.Enqueue(new SessionReport(
+            id, SessionPhases.Ready,
+            Android: InfoOf(started.Instance, appiumSessionId, appiumState),
+            SystemPort: systemPort));
+        LogReady(id, serial);
+        return await WatchAsync(instanceId, appiumSessionId is not null, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Returns once the emulator is lost. A device that comes back in time keeps its session.</summary>
-    private async Task<string> WatchAsync(Guid instanceId, CancellationToken cancellationToken)
+    /// <summary>Returns once the emulator or its Appium server is lost. A device that comes back in time keeps its session.</summary>
+    private async Task<string> WatchAsync(Guid instanceId, bool requireAppiumServer, CancellationToken cancellationToken)
     {
         long? unhealthySince = null;
         while (true)
         {
             await Task.Delay(WatchInterval, clock, cancellationToken).ConfigureAwait(false);
+            if (requireAppiumServer && appiumServer is { Current.State: AppiumServerState.Failed or AppiumServerState.Stopped or AppiumServerState.TimedOut })
+            {
+                return "The Appium server stopped unexpectedly.";
+            }
+
             var health = readiness.Find(instanceId);
             var problem = health is { Diagnostics: [.., var last] } ? last.Message : null;
             switch (health?.State)
@@ -319,10 +405,12 @@ public sealed partial class AndroidSessionSupervisor(
         return matches.FirstOrDefault(p => p.Name == name) ?? (matches.Count == 1 ? matches[0] : null);
     }
 
-    private static AndroidSessionInfo InfoOf(EmulatorInstance instance) => new(
+    private static AndroidSessionInfo InfoOf(EmulatorInstance instance, string? appiumSessionId = null, string? appiumState = null) => new(
         instance.AvdName,
         instance.InstanceId,
-        instance.ConsolePort is { } port ? $"emulator-{port.ToString(CultureInfo.InvariantCulture)}" : null);
+        instance.ConsolePort is { } port ? $"emulator-{port.ToString(CultureInfo.InvariantCulture)}" : null,
+        appiumSessionId,
+        appiumState);
 
     private static string Describe(string summary, string? message, string? detail) =>
         AndroidLogRedactor.Redact(string.Join(' ', new[] { summary, message, detail }.Where(s => !string.IsNullOrWhiteSpace(s))));
@@ -370,6 +458,20 @@ public sealed partial class AndroidSessionSupervisor(
                 return true;
             }
 
+            // Cleanup order:
+            // 1. Stop accepting new commands immediately.
+            tracked.AcceptingCommands = false;
+
+            // 2. Stop and finalize active recording & capture final Logcat while emulator is still reachable.
+            await CaptureFinalEvidenceAsync(id, tracked).ConfigureAwait(false);
+
+            // 3. Delete Appium session & 4. Release UiAutomator2 system port.
+            if (appiumSessions is not null)
+            {
+                await appiumSessions.DeleteAsync(id, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            // 5. Stop the emulator instance this session started.
             if (tracked.InstanceId is { } instanceId)
             {
                 // Not cancellable: a half-finished stop would leak the process.
@@ -383,7 +485,17 @@ public sealed partial class AndroidSessionSupervisor(
                 tracked.Log = DiagnosticLog(result.Instance, readiness.Find(instanceId));
             }
 
+            // 6. Release CPU/RAM/AVD reservation.
             reservations.Release(id);
+
+            // 7. Clean temporary APK and evidence files.
+            apps?.CleanupSessionTempFiles(id);
+            if (evidence is not null)
+            {
+                await evidence.CleanupSessionAsync(id, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            // 8. Mark cleanup complete.
             tracked.CleanedUp = true;
             LogCleanedUp(id, tracked.InstanceId);
             return true;
@@ -391,6 +503,48 @@ public sealed partial class AndroidSessionSupervisor(
         finally
         {
             tracked.CleanupGate.Release();
+        }
+    }
+
+    private async Task CaptureFinalEvidenceAsync(Guid id, Tracked tracked)
+    {
+        if (evidence is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (evidence.GetRecordingStatus(id).Recording)
+            {
+                var (mp4, _) = await evidence.StopRecordingAsync(id, CancellationToken.None).ConfigureAwait(false);
+                if (mp4 is { Length: > 0 } && ArtifactUploader is { } upload)
+                {
+                    await upload(id, "Video", mp4, "android-recording.mp4", CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogEvidenceWarning(ex, id, "recording");
+        }
+
+        if (string.IsNullOrEmpty(tracked.AdbSerial) || ArtifactUploader is not { } uploader)
+        {
+            return;
+        }
+
+        try
+        {
+            var logcat = await evidence.CaptureLogcatAsync(tracked.AdbSerial, null, CancellationToken.None).ConfigureAwait(false);
+            if (logcat is { Length: > 0 })
+            {
+                await uploader(id, "Logcat", logcat, "logcat.txt", CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogEvidenceWarning(ex, id, "logcat");
         }
     }
 
@@ -426,4 +580,7 @@ public sealed partial class AndroidSessionSupervisor(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cleaned up Android session {SessionId} (instance={InstanceId}) and released reservation")]
     private partial void LogCleanedUp(Guid sessionId, Guid? instanceId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Best-effort Android {Kind} capture failed during cleanup of session {SessionId}")]
+    private partial void LogEvidenceWarning(Exception exception, Guid sessionId, string kind);
 }

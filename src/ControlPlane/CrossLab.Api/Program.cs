@@ -15,6 +15,7 @@ builder.Services.AddHttpForwarder();
 builder.Services.AddSingleton<GatewayForwarder>();
 builder.Services.AddSingleton<ViewerTickets>();
 builder.Services.AddHttpClient(nameof(WebDriverGateway), http => http.Timeout = TimeSpan.FromMinutes(2));
+builder.Services.AddHttpClient(AndroidSessionEndpoints.HttpClientName, http => http.Timeout = TimeSpan.FromMinutes(3));
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 
@@ -37,6 +38,7 @@ app.MapHealthEndpoints();
 app.MapSystemEndpoints();
 app.MapNodeEndpoints();
 app.MapSessionEndpoints();
+app.MapAndroidSessionEndpoints();
 app.MapTestRunEndpoints();
 app.MapWebDriverGateway();
 app.MapPlaywrightGateway();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeProblem } from '../api/client'
 import type { SessionDto, SessionState } from '../api/types'
-import { canStop, countSessions, formatDuration, parseRoute, sessionTitle } from './sessions'
+import { canStop, countSessions, formatDuration, parseRoute, reservedCpu, sessionName, sessionOutcome, sessionTitle } from './sessions'
 
 const session = (state: SessionState) => ({ state }) as SessionDto
 
@@ -9,6 +9,20 @@ describe('session helpers', () => {
   it('counts active, queued and failed sessions', () => {
     const states: SessionState[] = ['Queued', 'Starting', 'Running', 'Completed', 'TimedOut', 'Cancelled']
     expect(countSessions(states.map(session))).toEqual({ active: 2, queued: 1, failed: 1 })
+  })
+
+  it.each<[SessionState, string]>([
+    ['Completed', 'passed'],
+    ['TimedOut', 'failed'],
+    ['Cancelled', 'cancelled'],
+    ['Running', 'open'],
+  ])('outcome of %s is %s', (state, expected) => {
+    expect(sessionOutcome(state)).toBe(expected)
+  })
+
+  it('counts reserved CPU for open sessions on one node', () => {
+    const on = (nodeId: string, state: SessionState, cpu: number) => ({ nodeId, state, cpu }) as SessionDto
+    expect(reservedCpu([on('a', 'Running', 2), on('a', 'Completed', 4), on('b', 'Running', 8)], 'a')).toBe(2)
   })
 
   it.each<[SessionState, boolean]>([
@@ -30,7 +44,9 @@ describe('session helpers', () => {
 
   it('tells Android sessions from browser sessions', () => {
     const browser = { browser: 'chrome', browserVersion: '159' } as SessionDto
-    expect(sessionTitle(browser)).toBe('chrome 159')
+    expect(sessionTitle(browser)).toBe('Chrome 159')
+    expect(sessionName(browser)).toBe('Chrome 159')
+    expect(sessionName({ ...browser, testName: 'Checkout' })).toBe('Checkout')
     const android = { avdName: 'crosslab_pixel', emulatorInstanceId: null, adbSerial: null }
     expect(sessionTitle({ ...browser, browser: 'android', browserVersion: '', android })).toBe('Android · crosslab_pixel')
   })

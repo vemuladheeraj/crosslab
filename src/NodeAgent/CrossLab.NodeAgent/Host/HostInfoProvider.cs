@@ -42,8 +42,13 @@ public sealed class HostInfoProvider(
 
     private static long TotalMemoryMb() => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024);
 
-    /// <summary>Only advertised when this node can actually host sessions.</summary>
-    private string? GatewayUrl() => runtime.Current.Count > 0 ? gateway.Value.EffectiveUrl : null;
+    /// <summary>Only advertised when this node can actually host browser or Android sessions.</summary>
+    private string? GatewayUrl() =>
+        runtime.Current.Count > 0
+        || android?.CurrentReport is { IsRuntimeAvailable: true }
+        || android?.CurrentAppiumReport is { Enabled: true }
+            ? gateway.Value.EffectiveUrl
+            : null;
 
     private List<string> Capabilities()
     {

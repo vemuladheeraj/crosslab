@@ -136,7 +136,22 @@ public sealed class SessionService(
         string? playwrightUrl = null;
         if (engine == SessionEngine.Android)
         {
-            webDriverUrl = string.Empty;
+            var hasAppium = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false))
+                .Any(n => SessionScheduler.IsAndroidCompatible(n, request.AvdName!, session.CpuLimit, session.MemoryMb)
+                    && n.Capabilities.Contains("android:appium:server:running"));
+            if (hasAppium)
+            {
+                var url = new UriBuilder(new Uri(_options.PublicUrl, ApiRoutes.WebDriver))
+                {
+                    UserName = session.Id.ToString("N"),
+                    Password = token,
+                };
+                webDriverUrl = url.Uri.AbsoluteUri;
+            }
+            else
+            {
+                webDriverUrl = string.Empty;
+            }
         }
         else if (engine == SessionEngine.Playwright)
         {
@@ -299,6 +314,20 @@ public sealed class SessionService(
                 {
                     s.MarkRunning(now);
                     sessions.RecordState(s, now, "Viewer connected.");
+                }
+            },
+            cancellationToken);
+
+    /// <summary>Marks an Android session as running once an Appium client completes the session handshake.</summary>
+    public Task MarkAndroidClientConnectedAsync(Guid id, CancellationToken cancellationToken) =>
+        UpdateAsync(
+            id,
+            (s, now) =>
+            {
+                if (s is { State: SessionState.Ready, Engine: SessionEngine.Android })
+                {
+                    s.MarkRunning(now);
+                    sessions.RecordState(s, now, "Appium client connected.");
                 }
             },
             cancellationToken);

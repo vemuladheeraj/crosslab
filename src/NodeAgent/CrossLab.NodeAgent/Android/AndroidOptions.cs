@@ -58,6 +58,26 @@ public sealed class AndroidOptions : IValidatableObject
     /// <summary>Optional Appium server and UiAutomator2 driver management settings (disabled by default).</summary>
     public AppiumOptions Appium { get; set; } = new();
 
+    /// <summary>Maximum APK upload size accepted by the node agent in bytes (default 200 MiB).</summary>
+    [Range(1024, 1024L * 1024 * 1024)]
+    public long MaxApkSizeBytes { get; set; } = 200L * 1024 * 1024;
+
+    /// <summary>Maximum number of recent Logcat lines captured per snapshot.</summary>
+    [Range(100, 20000)]
+    public int LogcatMaxLines { get; set; } = 2000;
+
+    /// <summary>Maximum UTF-8 byte size retained from a Logcat capture (default 2 MiB).</summary>
+    [Range(4096, 16 * 1024 * 1024)]
+    public int LogcatMaxBytes { get; set; } = 2 * 1024 * 1024;
+
+    /// <summary>Maximum allowed duration for an Android <c>screenrecord</c> session (Android caps at 180s).</summary>
+    [Range(5, 180)]
+    public int RecordingMaxDurationSeconds { get; set; } = 120;
+
+    /// <summary>Maximum finalized MP4 recording size pulled from the emulator (default 50 MiB).</summary>
+    [Range(1024 * 1024, 250 * 1024 * 1024)]
+    public int RecordingMaxBytes { get; set; } = 50 * 1024 * 1024;
+
     /// <summary>How often the agent refreshes Android host capabilities in the background.</summary>
     [Range(15, 3600)]
     public int RefreshIntervalSeconds { get; set; } = 60;

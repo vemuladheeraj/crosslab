@@ -56,6 +56,15 @@ builder.Services.AddSingleton<IAppiumProcessStore, AppiumProcessStore>();
 builder.Services.AddHttpClient<IAppiumStatusProbe, AppiumStatusProbe>(http => http.Timeout = TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<IAppiumServerService, AppiumServerService>();
+builder.Services.AddSingleton<IUiAutomator2PortStore, UiAutomator2PortStore>();
+builder.Services.AddSingleton<UiAutomator2SystemPortAllocator>();
+builder.Services.AddHttpClient<IAppiumSessionClient, AppiumSessionClient>(http => http.Timeout = TimeSpan.FromSeconds(120))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<IAppiumSessionService, AppiumSessionService>();
+builder.Services.AddHttpClient("appium-evidence", http => http.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<IAndroidAppService, AndroidAppService>();
+builder.Services.AddSingleton<IAndroidEvidenceService, AndroidEvidenceService>();
 builder.Services.AddSingleton<AndroidCapabilities>();
 builder.Services.AddSingleton<IAvdProfileService, AvdProfileService>();
 builder.Services.AddSingleton<IEmulatorProcessLauncher, EmulatorProcessLauncher>();

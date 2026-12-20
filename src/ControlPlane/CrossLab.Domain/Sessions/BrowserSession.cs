@@ -10,6 +10,8 @@ public sealed class BrowserSession
     public const int MaxTestNameLength = 256;
     public const int MaxAvdNameLength = 63;
     public const int MaxAdbSerialLength = 32;
+    public const int MaxAppiumSessionIdLength = 128;
+    public const int MaxAppiumStateLength = 32;
 
     /// <summary>Environment id and browser name of Android sessions.</summary>
     public const string AndroidEnvironmentId = "android";
@@ -100,6 +102,14 @@ public sealed class BrowserSession
     public Guid? EmulatorInstanceId { get; private set; }
 
     public string? AdbSerial { get; private set; }
+
+    /// <summary>The Appium UiAutomator2 session bound to this CrossLab Android session.</summary>
+    public string? AppiumSessionId { get; private set; }
+
+    /// <summary>Internal UiAutomator2 host-side system port. Never exposed in public DTOs.</summary>
+    public int? SystemPort { get; private set; }
+
+    public string? AppiumState { get; private set; }
 
     /// <summary>Optimistic concurrency token.</summary>
     public int Version { get; private set; }
@@ -205,6 +215,41 @@ public sealed class BrowserSession
         EmulatorInstanceId = instanceId;
         AdbSerial = adbSerial;
         Version++;
+    }
+
+    /// <summary>Records the Appium UiAutomator2 session association and internal system port.</summary>
+    public void AttachAppium(string? appiumSessionId, string? appiumState, int? systemPort)
+    {
+        if (Engine != SessionEngine.Android)
+        {
+            return;
+        }
+
+        var changed = false;
+        if (appiumSessionId is not null && !IsTerminal && AppiumSessionId != appiumSessionId)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(appiumSessionId.Length, MaxAppiumSessionIdLength);
+            AppiumSessionId = appiumSessionId;
+            changed = true;
+        }
+
+        if (appiumState is not null && AppiumState != appiumState)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(appiumState.Length, MaxAppiumStateLength);
+            AppiumState = appiumState;
+            changed = true;
+        }
+
+        if (systemPort is not null && SystemPort != systemPort)
+        {
+            SystemPort = systemPort;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            Version++;
+        }
     }
 
     public bool CanTransitionTo(SessionState next) =>

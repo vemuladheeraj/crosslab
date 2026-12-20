@@ -1,6 +1,6 @@
 # What is implemented and what was tested
 
-Last verified 2026-12-13 on Windows 11 with Docker Desktop (Linux containers, engine 29.10.1).
+Last verified 2026-12-20 on Windows 11 with Docker Desktop (Linux containers, engine 29.10.1).
 
 ## Implemented and tested
 
@@ -12,12 +12,10 @@ Last verified 2026-12-13 on Windows 11 with Docker Desktop (Linux containers, en
 - Egress filtering in the Compose stack: public sites load; a private address and direct connections are refused (browser test with Chrome; Firefox checked against a prototype); the allow list and host bridge isolation were checked by hand on Docker Desktop
 - API restart, agent restart, lost agent and lost control plane
 - Containerised Linux node agent
+- Microsoft Edge sessions, Playwright Chromium and Firefox through `/pw/{sessionId}`, session video and trace upload (checked by script against real containers on 2026-12-20; the permanent E2E suite covers Chrome and Firefox)
 
 ## Implemented but not yet E2E-tested with real containers
 
-- Microsoft Edge (`selenium/standalone-edge:4.55.0-20261212`) sessions
-- Playwright remote server containers (`mcr.microsoft.com/playwright:v1.66.0-noble`) and `/pw/{sessionId}` WebSocket gateway
-- Session video recording sidecar (`selenium/video:ffmpeg-9.0.3-20261212`) and binary artifact upload
 - Node agent running natively on Windows (`PublishedPort` connectivity) or as a Windows Service
 - A node on a separate machine
 - The Linux-node `docker run` instructions
@@ -30,9 +28,21 @@ Last verified 2026-12-13 on Windows 11 with Docker Desktop (Linux containers, en
 - Test run history (`POST/GET /api/v1/runs`, `/runs/{id}/complete`), session tagging/filtering, and dashboard Runs pages
 - Client and node binary artifact uploads (`Video`, `PlaywrightTrace`)
 
+## Implemented and tested (Phase 4 — Android & Appium)
+
+- Android host capability discovery, AVD inventory/creation, emulator lifecycle, boot readiness, health monitoring, and session cleanup (live-validated on Windows WHPX and WSL2 Ubuntu 24.04 KVM)
+- Appium server (`4.1.0`) and UiAutomator2 driver (`10.8.5`) discovery, loopback server lifecycle, managed UiAutomator2 sessions, private `systemPort` allocation, and two-hop YARP `/wd/hub` gateway with HTTP Basic auth and blocking of admin and host-level commands (live-validated on Windows and WSL2 Ubuntu 24.04)
+- APK upload/validation/install, app inspect/launch/terminate/uninstall, `Appium.WebDriver 9.1.0` C# sample (`com.crosslab.demo`), Appium/ADB screenshots, bounded redacted Logcat, and `screenrecord` MP4 capture with ordered cleanup (live-validated on Windows and WSL2 Ubuntu 24.04; ATD images need drawing switched on for visual evidence)
+- React dashboard Android node status pills and live Android session controls (`Take screenshot`, `Capture Logcat`, `Start/Stop recording`, `Android apps` panel)
+
+## Pending / Deferred
+
+- Android live screen streaming & interactive remote control (deferred; requires dedicated Node Agent streaming bridge behind signed viewer tickets)
+- Native Windows browser node agent (`PublishedPort` connectivity) and remote multi-machine fleet
+
 ## Planned
 
-Android and Appium, user authentication, TLS between control plane and nodes, egress filtering for natively run agents.
+User authentication and roles, TLS between control plane and nodes, egress filtering for natively run agents, multi-instance API support.
 
 ## Known limitations
 

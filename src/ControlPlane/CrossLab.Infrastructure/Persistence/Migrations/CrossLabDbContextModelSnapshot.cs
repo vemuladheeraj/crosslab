@@ -118,6 +118,16 @@ namespace CrossLab.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("adb_serial");
 
+                    b.Property<string>("AppiumSessionId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("appium_session_id");
+
+                    b.Property<string>("AppiumState")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("appium_state");
+
                     b.Property<string>("AvdName")
                         .HasMaxLength(63)
                         .HasColumnType("character varying(63)")
@@ -224,6 +234,10 @@ namespace CrossLab.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("StateChangedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("state_changed_at");
+
+                    b.Property<int?>("SystemPort")
+                        .HasColumnType("integer")
+                        .HasColumnName("system_port");
 
                     b.PrimitiveCollection<List<string>>("Tags")
                         .IsRequired()

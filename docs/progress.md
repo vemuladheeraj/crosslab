@@ -1,6 +1,6 @@
 # CrossLab Project Progress
 
-Last updated: **2026-12-20** · Phase 4.1 merged into `main`; Milestone 4.2.1 on `feature/phase-4-2-1-avd-management`
+Last updated: **2026-12-20** · Phase 4.1 & 4.2.1 merged into `main`; Milestone 4.2.2 on `feature/phase-4-2-2-emulator-startup`
 
 CrossLab is an open-source, self-hosted browser and device testing platform. It orchestrates proven runtimes (Selenium standalone containers, Playwright remote server, and later Android Emulator/Appium) behind one .NET 10 control plane, node agent fleet, API, and React dashboard.
 
@@ -90,7 +90,8 @@ CrossLab is an open-source, self-hosted browser and device testing platform. It 
   - **Milestone 4.2.1 — AVD profile management**: implemented on `feature/phase-4-2-1-avd-management` (based on the 4.1 branch), awaiting review. AVD inventory, system image checks, request validation, creation through `avdmanager` without a shell, and ownership markers; see [docs/android-avd.md](android-avd.md)
     - Verified 2026-12-20: 145 unit and 27 integration tests pass on Windows and in the Linux .NET 10 SDK container; `dotnet format --verify-no-changes`, `docker compose config` and the dashboard (typecheck, 21 tests, build) pass
     - Creation, duplicate rejection and cancellation cleanup also checked against a real SDK on Windows; real-container E2E tests not run
-  - Later milestones (not started): emulator lifecycle (4.2.2), Appium UiAutomator2, APK install, logcat, screen recording, manual control
+  - **Milestone 4.2.2 — Emulator provisioning & startup**: implemented on `feature/phase-4-2-2-emulator-startup` with strict process ownership (separate from AVD ownership, persisted with `InstanceId`/`PID`/`StartTimeUtc`), validated resource/display/network/`AdditionalArgs` builder, bounded stdout/stderr capture, cancellation/crash handling, and safe stop rules; see [docs/android-emulator.md](android-emulator.md)
+  - Later milestones (not started): boot readiness (4.2.3), Appium UiAutomator2, APK install, logcat, screen recording, manual control
 - **Phase 5 — Hybrid fleet & Security**: TLS between clients, control plane, and nodes; user authentication & roles; multi-instance API support
 - **Later ideas**: macOS nodes, Safari, iOS simulators, Kubernetes deployment
 

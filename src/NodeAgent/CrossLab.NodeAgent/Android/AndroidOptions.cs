@@ -20,6 +20,22 @@ public sealed class AndroidOptions
     [Range(10, 600)]
     public int AvdCreateTimeoutSeconds { get; set; } = 120;
 
+    /// <summary>Maximum time allowed for an emulator launch operation to start and stabilize.</summary>
+    [Range(5, 600)]
+    public int EmulatorStartupTimeoutSeconds { get; set; } = 60;
+
+    /// <summary>Brief post-launch window to detect immediate startup failures (not OS boot readiness).</summary>
+    [Range(0, 10000)]
+    public int EmulatorStartupStabilityMs { get; set; } = 1500;
+
+    /// <summary>Grace period when terminating a CrossLab-launched emulator process.</summary>
+    [Range(1, 60)]
+    public int EmulatorStopGraceSeconds { get; set; } = 10;
+
+    /// <summary>Maximum stdout/stderr lines retained per emulator instance for diagnostics.</summary>
+    [Range(20, 2000)]
+    public int EmulatorLogMaxLines { get; set; } = 200;
+
     /// <summary>How often the agent refreshes Android host capabilities in the background.</summary>
     [Range(15, 3600)]
     public int RefreshIntervalSeconds { get; set; } = 60;

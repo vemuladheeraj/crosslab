@@ -1,0 +1,101 @@
+# CrossLab Project Progress
+
+Last updated: **2026-12-20** · Branch: `main` (all Phase 2/3 and Dependabot updates merged)
+
+CrossLab is an open-source, self-hosted browser and device testing platform. It orchestrates proven runtimes (Selenium standalone containers, Playwright remote server, and later Android Emulator/Appium) behind one .NET 10 control plane, node agent fleet, API, and React dashboard.
+
+---
+
+## 1. Fully Completed & Verified
+
+### Phase 1 — Foundation (`main`)
+- Modular monolith control plane (`Domain`, `Contracts`, `Application`, `Infrastructure`, `Api`) on **.NET 10** and **PostgreSQL 17**
+- Node agent (`CrossLab.NodeAgent`) registration, secret hashing, persistent `node-state.json`, heartbeats, and `NodeLivenessMonitor`
+- Health endpoints (`/health/live`, `/health/ready`) and system info (`/api/v1/system/info`)
+- React 19 + TypeScript + Vite + Tailwind v4 dashboard shell
+- Docker Compose local stack and GitHub Actions CI (`windows-latest`, `ubuntu-latest`, EF migrations, dashboard, Docker builds, E2E)
+
+### Phase 2 — Desktop Browsers & Isolation (`main`, PR #10 & PR #13)
+- Session lifecycle state machine (`Requested → Queued → Allocating → Starting → Ready → Running → Stopping → CollectingEvidence → Completed`, plus failure/timeout/cancel states and `CleanupState`)
+- Reconciliation by polling (`POST /api/v1/nodes/{id}/sessions/sync` every ~2s, [ADR 0002](adr/0002-node-session-sync.md))
+- Two-hop YARP gateway ([ADR 0003](adr/0003-session-gateway.md)) with per-session tokens and short-lived signed viewer tickets
+- Hardened per-session containers & networks (Chrome 159, Firefox 161), no privileges, `cap-drop ALL`, CPU/memory/PID limits, no Docker socket or host mounts
+- Manual interactive live view (noVNC / RFB over WebSocket)
+- Automated Selenium testing through `/wd/hub` ([C# guide](selenium-csharp.md))
+- Session isolation and automatic cleanup on stop, failure, expiry, and agent/API restarts
+- Evidence collection (screenshots, Chrome console log, container log, metadata, SHA-256 downloads with `nosniff`)
+- **Egress filtering** (PR #13): internal isolated Docker networks routed through Squid `egress-proxy`, blocking private, loopback, link-local/metadata, and reserved IPs after DNS resolution, with optional `CROSSLAB_EGRESS_ALLOW`
+- `AllowedHosts` protection against DNS rebinding and browser-to-host IP access
+
+---
+
+## 2. Newly Merged Into `main` ([PR #14](https://github.com/vemuladheeraj/crosslab/pull/14))
+
+### Phase 2 Gaps Finished
+- **Microsoft Edge** environment (`selenium/standalone-edge:4.55.0-20261212`) and `MicrosoftEdge` / `ms:edgeOptions` probe support
+- **Final evidence on timeout**: `SessionCoordinator` now captures metadata, final screenshot, and browser console log when a live session expires on an online node
+- **Node draining**: `POST /api/v1/nodes/{id}/drain` and `/undrain`, plus Drain/Resume buttons in the dashboard (`NodesTable.tsx`)
+- **Artifact retention unit tests**: verified `ArtifactService.ApplyRetentionAsync` removes expired artifacts cleanly
+
+### Phase 3 — Playwright & Evidence
+- **Playwright server execution & gateway**:
+  - `SessionEngine` (`Selenium` | `Playwright`) and capability-aware scheduling (`browser:*` vs `playwright:*`)
+  - `playwright-chromium` and `playwright-firefox` (`mcr.microsoft.com/playwright:v1.66.0-noble`) running `npx playwright run-server --port 3000 --host 0.0.0.0`
+  - WebSocket gateway at `/pw/{sessionId}` (control plane + node agent, without forwarding Selenium Basic auth)
+  - Reverse proxy rules for `/pw/` in nginx (`deploy/docker/nginx.conf`, `access_log off`) and Vite dev proxy (`vite.config.ts`)
+  - Usage guide: [docs/playwright.md](playwright.md)
+- **Video recording & binary artifacts**:
+  - `ArtifactKind.Video` and `ArtifactKind.PlaywrightTrace` with a separate `MaxVideoSizeBytes` limit (100 MB default)
+  - Hardened `ffmpeg` sidecar (`selenium/video:ffmpeg-9.0.3-20261212`), clean stop + `docker cp` extraction, and cleanup
+  - Binary upload endpoints: `POST /api/v1/sessions/{id}/artifacts` (client/traces) and `POST /api/v1/nodes/{id}/sessions/{sessionId}/artifacts` (node videos), with Kestrel (`500 MB` ceiling) and nginx (`110m`) limits
+- **Local-only on-premise storage**: intentionally kept strictly local via `LocalArtifactStore` (no S3 or external cloud dependency)
+- **Test run history & filtering**:
+  - `TestRun` entity and EF Core migration `20261220104106_PlaywrightAndTestRuns` (native PostgreSQL `text[]` tags)
+  - Endpoints: `GET/POST /api/v1/runs`, `GET /api/v1/runs/{id}`, `POST /api/v1/runs/{id}/complete`
+  - Filtering on `GET /api/v1/sessions` (`state`, `browser`, `engine`, `testRunId`, `limit`)
+  - Dashboard updates: **Runs** & **RunDetail** pages, **Sessions** filter bar, **NewSession** video/engine/run/test-name/tags fields, **SessionDetail** Playwright WS display
+- **CI updates**: deduplicated image pulls (`sort -u`) and pulls `VideoImage`
+
+### Verification Status for PR #14
+- **GitHub Actions CI — 6/6 PASSED**:
+  - `Backend (ubuntu-latest)`: **pass** (54s)
+  - `Backend (windows-latest)`: **pass** (1m36s)
+  - `Browser sessions (real containers)`: **pass** (5m31s)
+  - `Dashboard`: **pass** (13s)
+  - `Docker images`: **pass** (1m6s)
+  - `EF migrations up to date`: **pass** (49s)
+- **Merged alongside Dependabot updates**: #1 (`actions/setup-node` 7), #4 (`actions/setup-dotnet` 6), #7 (`coverlet.collector` 10.1.1), #8 (`xunit.runner.visualstudio` 4.0.2), #11 (`@types/react` 19.3.4), #12 (`vite` 8.4.4), plus `actions/checkout` 7 (#2) and `actions/upload-artifact` 7 (#3).
+- **Local verification**:
+  - `dotnet format CrossLab.slnx --verify-no-changes` (Linux .NET 10 SDK container)
+  - `CrossLab.UnitTests`: **60 passed, 0 failed** (including `ListAsync` video sidecar filter regression test)
+  - `CrossLab.Api.IntegrationTests`: **27 passed, 0 failed**
+  - `dotnet ef migrations has-pending-model-changes`: **no pending changes**
+  - `docker compose config --quiet`: **exit 0**
+  - Dashboard (`typecheck`, `test`, `build`): **18/18 passed**
+
+---
+
+## 3. Still To Verify / Do Next
+
+### Immediate follow-ups
+- Add dedicated real-container E2E tests in `tests/CrossLab.E2E.Tests` for:
+  - Microsoft Edge sessions
+  - Playwright Chromium & Firefox WebSocket connections (`chromium.connect` / `firefox.connect`) inside isolated egress networks
+  - `ffmpeg` video sidecar capture + MP4 upload + download
+- Test native Windows node agent (`PublishedPort` connectivity & Windows Service) and a remote Linux node
+
+### Next Roadmap Phases
+- **Phase 4 — Android**: Android Emulator management on Windows nodes, Appium UiAutomator2, APK install, logcat, screen recording, manual control
+- **Phase 5 — Hybrid fleet & Security**: TLS between clients, control plane, and nodes; user authentication & roles; multi-instance API support
+- **Later ideas**: macOS nodes, Safari, iOS simulators, Kubernetes deployment
+
+---
+
+## 4. Key Design Decisions & Known Limitations
+
+- **Why Selenium is kept alongside Playwright**: `selenium/standalone-*` bundles Browser + `Xvfb` + VNC/`websockify` + WebDriver (`/wd/hub`), giving CrossLab both interactive manual live view and WebDriver compatibility without reinventing them. Playwright is the modern automation engine right beside it.
+- **Why local storage instead of S3**: CrossLab is single-API and self-hosted on-premise today; local disk (`artifacts` Docker volume) keeps deployment simple with zero extra services.
+- **Security**: No user accounts or authentication yet — keep CrossLab on `127.0.0.1` / trusted local networks. All hops are plain HTTP today.
+- **Node agent privileges**: Mounting `/var/run/docker.sock` gives the node agent control of the Docker host (browser containers never receive it).
+- **Windows local builds**: Windows Application Control blocks executing freshly compiled unsigned DLLs directly here, so backend tests and `dotnet ef` are run inside `mcr.microsoft.com/dotnet/sdk:10.0`.
+- **Network pool limit**: Default Docker address pools allow roughly ~30 concurrent session networks.

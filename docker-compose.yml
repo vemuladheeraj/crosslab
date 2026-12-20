@@ -73,11 +73,30 @@ services:
       Agent__Runtime__Connectivity: Network
       Agent__Gateway__ListenUrl: http://0.0.0.0:5090
       Agent__Gateway__AdvertisedUrl: http://node-agent:5090
+      # Session networks get no route out; browsers go through egress-proxy, which refuses private addresses.
+      Agent__Runtime__EgressProxyContainer: crosslab-egress-proxy
     volumes:
       - agent-state:/var/lib/crosslab-agent
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       - api
+      - egress-proxy
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/docker/egress-proxy.Dockerfile
+    # The agent attaches this container to session networks by name.
+    container_name: crosslab-egress-proxy
+    restart: unless-stopped
+    environment:
+      # Private hosts that tests may reach, space separated, e.g. "host.docker.internal 192.168.1.20".
+      EGRESS_ALLOW: ${CROSSLAB_EGRESS_ALLOW:-}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges
 
   # Real-browser tests: docker compose --profile e2e run --rm --build e2e
   e2e:

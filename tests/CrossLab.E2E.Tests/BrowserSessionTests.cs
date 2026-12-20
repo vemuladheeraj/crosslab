@@ -140,6 +140,26 @@ public sealed class BrowserSessionTests : IDisposable
     }
 
     [LiveStackFact]
+    public async Task Browser_reaches_the_internet_only_through_the_filtering_proxy()
+    {
+        var session = await CreateReadySessionAsync("chrome", "Automated");
+        using var driver = new RemoteWebDriver(DriverUri(session), new ChromeOptions());
+
+        driver.Navigate().GoToUrl("https://example.com");
+        Assert.Equal("Example Domain", driver.Title);
+
+        // A private address: the proxy refuses it whether or not anything listens there.
+        driver.Navigate().GoToUrl("http://10.255.255.1/");
+        Assert.Contains("ERR_ACCESS_DENIED", driver.PageSource, StringComparison.Ordinal);
+
+        // Ignoring the proxy gets nowhere, because the session network has no route out.
+        var container = $"crosslab-session-{session.Session.Id:N}";
+        Assert.NotEqual(0, DockerExitCode("exec", container, "curl", "--silent", "--noproxy", "*", "--max-time", "5", "https://1.1.1.1/"));
+        Assert.Equal(0, DockerExitCode("exec", container, "curl", "--silent", "--max-time", "15", "https://1.1.1.1/"));
+        driver.Quit();
+    }
+
+    [LiveStackFact]
     public async Task Expired_session_is_timed_out_and_removed()
     {
         var session = await CreateReadySessionAsync("chrome", "Manual", timeoutMinutes: 1);
@@ -219,6 +239,21 @@ public sealed class BrowserSessionTests : IDisposable
     }
 
     /// <summary>Asks Docker directly, so cleanup is verified independently of what CrossLab reports.</summary>
+    private static int DockerExitCode(params string[] arguments)
+    {
+        var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
     private static string[] Containers(Guid sessionId)
     {
         var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, UseShellExecute = false };

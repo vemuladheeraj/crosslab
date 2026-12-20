@@ -19,6 +19,9 @@ public sealed partial class DockerBrowserRuntime(
     private const int WebDriverPort = 4444;
     private const int ViewerPort = 7900;
     private const int MaxLogChars = 200_000;
+    private const int MinimumFilteringEngine = 28;
+    private const string EgressProxyAlias = "egress-proxy";
+    private const string EgressProxyUrl = "http://egress-proxy:3128";
 
     private readonly RuntimeOptions _options = options.Value;
 
@@ -26,6 +29,8 @@ public sealed partial class DockerBrowserRuntime(
         string.IsNullOrWhiteSpace(agent.Value.NodeName) ? Environment.MachineName : agent.Value.NodeName.Trim();
 
     private string Self => string.IsNullOrWhiteSpace(_options.SelfContainer) ? Environment.MachineName : _options.SelfContainer;
+
+    private string? EgressProxy => string.IsNullOrWhiteSpace(_options.EgressProxyContainer) ? null : _options.EgressProxyContainer;
 
     public static string ContainerName(Guid sessionId) => $"crosslab-session-{sessionId:N}";
 
@@ -38,9 +43,17 @@ public sealed partial class DockerBrowserRuntime(
             return [];
         }
 
-        var version = await docker.RunAsync(["version", "--format", "{{.Server.Os}}"], null, cancellationToken).ConfigureAwait(false);
-        if (!version.Succeeded || !version.Output.Trim().Equals("linux", StringComparison.OrdinalIgnoreCase))
+        var version = await docker.RunAsync(["version", "--format", "{{.Server.Os}} {{.Server.Version}}"], null, cancellationToken).ConfigureAwait(false);
+        var server = version.Output.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (!version.Succeeded || server.Length == 0 || !server[0].Equals("linux", StringComparison.OrdinalIgnoreCase))
         {
+            return [];
+        }
+
+        // Older engines cannot keep a container off the host's bridge address, so filtering would not hold.
+        if (EgressProxy is not null && !(server.Length > 1 && MajorVersion(server[1]) >= MinimumFilteringEngine))
+        {
+            LogEngineTooOld(MinimumFilteringEngine);
             return [];
         }
 
@@ -72,10 +85,25 @@ public sealed partial class DockerBrowserRuntime(
         var id = assignment.SessionId;
         var network = NetworkName(id);
         // Both steps may already be done if the agent restarted part-way through an earlier attempt.
-        await RequireUnlessExistsAsync(["network", "create", .. Labels(id), network], cancellationToken).ConfigureAwait(false);
+        List<string> create = ["network", "create", .. Labels(id)];
+        if (EgressProxy is not null)
+        {
+            // "internal" removes the route out; "isolated" also removes the host's address on the bridge.
+            create.AddRange(["--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated"]);
+        }
+
+        create.Add(network);
+        await RequireUnlessExistsAsync(create, cancellationToken).ConfigureAwait(false);
         if (_options.Connectivity == ContainerConnectivity.Network)
         {
             await RequireUnlessExistsAsync(["network", "connect", network, Self], cancellationToken).ConfigureAwait(false);
+        }
+
+        if (EgressProxy is { } proxy)
+        {
+            // Failing here fails the session: a browser is never started with unfiltered access instead.
+            await RequireUnlessExistsAsync(["network", "connect", "--alias", EgressProxyAlias, network, proxy], cancellationToken)
+                .ConfigureAwait(false);
         }
 
         var (arguments, environment) = BuildRunCommand(assignment, secret, lifetime);
@@ -112,11 +140,21 @@ public sealed partial class DockerBrowserRuntime(
             "--pids-limit", _options.PidsLimit.ToString(CultureInfo.InvariantCulture),
             "--security-opt", "no-new-privileges",
             "--cap-drop", "ALL",
-            // Name-based shortcuts to the host and cloud metadata. Not an egress firewall: see SECURITY.md.
+            // Name-based shortcuts to the host and cloud metadata. Filtering is the egress proxy's job: see SECURITY.md.
             "--add-host", "host.docker.internal:0.0.0.0",
             "--add-host", "gateway.docker.internal:0.0.0.0",
             "--add-host", "metadata.google.internal:0.0.0.0",
         ];
+
+        if (EgressProxy is not null)
+        {
+            foreach (var name in new[] { "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY" })
+            {
+                arguments.AddRange(["--env", $"{name}={EgressProxyUrl}"]);
+            }
+
+            arguments.AddRange(["--env", "no_proxy=localhost,127.0.0.1", "--env", "NO_PROXY=localhost,127.0.0.1"]);
+        }
 
         if (_options.Connectivity == ContainerConnectivity.PublishedPort)
         {
@@ -192,8 +230,16 @@ public sealed partial class DockerBrowserRuntime(
             await docker.RunAsync(["network", "disconnect", "--force", network, Self], null, cancellationToken).ConfigureAwait(false);
         }
 
+        if (EgressProxy is { } proxy)
+        {
+            await docker.RunAsync(["network", "disconnect", "--force", network, proxy], null, cancellationToken).ConfigureAwait(false);
+        }
+
         await docker.RunAsync(["network", "rm", network], null, cancellationToken).ConfigureAwait(false);
     }
+
+    private static int MajorVersion(string version) =>
+        int.TryParse(version.Split('.')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var major) ? major : 0;
 
     private string[] Labels(Guid sessionId) =>
     [
@@ -229,4 +275,7 @@ public sealed partial class DockerBrowserRuntime(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Pulling browser image {Image}")]
     private partial void LogPulling(string image);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Egress filtering needs Docker Engine {Version} or newer; offering no browsers")]
+    private partial void LogEngineTooOld(int version);
 }

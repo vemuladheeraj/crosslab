@@ -29,11 +29,13 @@ We aim to acknowledge reports within 5 working days and to agree on a disclosure
 - The node gateway accepts only requests carrying the session's runtime secret. Selenium admin endpoints are not forwarded.
 - Evidence is served as a download with `nosniff`, is size-limited and expires.
 - The API refuses unknown host names, which blocks DNS rebinding and browser requests by IP.
+- **Egress filtering** (Compose stack): each session network has no route out, not even to the Docker host, and cannot look up external names. The only exit is `egress-proxy`, which refuses private, loopback, link-local (cloud metadata) and reserved addresses, checked after name resolution. Traffic that is not HTTP or HTTPS through the proxy (including UDP and WebRTC media) goes nowhere. Hosts listed in `CROSSLAB_EGRESS_ALLOW` are reachable on every port by every session.
 
 ### Limits you must know
 
 - **No user authentication.** Anyone who can reach the API can create, list, watch, stop and download every session. A viewer ticket is issued to whoever asks. Keep ports on `127.0.0.1` or behind an authenticating proxy.
-- **Session browsers have open network access.** A tested page can reach the internet, your LAN, cloud metadata addresses and services listening on the Docker host (on Docker Desktop also those bound to the host's loopback, by IP). Name-based shortcuts are blackholed, but that is not a firewall. Do not load untrusted pages on a network with sensitive services. Mitigation: run nodes on a disposable, segmented machine and filter egress in the host firewall (`DOCKER-USER` chain on Linux).
+- **Egress filtering depends on the node's configuration.** It is on in the Compose stack (see below). A natively run agent does not filter: its browsers can reach your LAN, cloud metadata addresses and services on the Docker host.
+- **Filtering is not isolation from the internet.** Tested pages can reach any public address and port, including your own public IP, and can send data out.
 - **The node agent controls Docker**, which is equivalent to root on that host.
 - **Plain HTTP** between clients, control plane and nodes. Terminate TLS before using another machine.
 - The runtime secret of a live session is in the database in clear text.

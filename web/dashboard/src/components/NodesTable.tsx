@@ -1,9 +1,25 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import type { NodeDto } from '../api/types'
+import { isAndroidCapabilityTag, parseAndroidCapabilities, type CapabilityState } from '../lib/android'
 import { formatMemory, formatRelative } from '../lib/format'
 import { StatusBadge } from './StatusBadge'
 import { ErrorBox, secondaryButtonClass } from './ui'
+
+const androidTone: Record<CapabilityState, string> = {
+  available: 'bg-emerald-50 text-emerald-700',
+  unavailable: 'bg-slate-100 text-slate-600',
+  unsupported: 'bg-rose-50 text-rose-700',
+  unknown: 'bg-amber-50 text-amber-800',
+}
+
+function AndroidPill({ label, state }: { label: string; state: CapabilityState }) {
+  return (
+    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${androidTone[state]}`} title={`Android ${label}: ${state}`}>
+      {label}: {state}
+    </span>
+  )
+}
 
 export function NodesTable({ nodes }: { nodes: NodeDto[] }) {
   const [busyId, setBusyId] = useState<string>()
@@ -66,12 +82,33 @@ export function NodesTable({ nodes }: { nodes: NodeDto[] }) {
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1">
-                    {node.capabilities.map((c) => (
-                      <span key={c} className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-xs text-sky-700">
-                        {c}
-                      </span>
-                    ))}
+                    {node.capabilities
+                      .filter((c) => !isAndroidCapabilityTag(c))
+                      .map((c) => (
+                        <span key={c} className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-xs text-sky-700">
+                          {c}
+                        </span>
+                      ))}
                   </div>
+                  {(() => {
+                    const android = parseAndroidCapabilities(node.capabilities)
+                    if (!android) return null
+                    return (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                            android.ready ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {android.ready ? 'Android ready' : 'Android not ready'}
+                        </span>
+                        <AndroidPill label="runtime" state={android.runtimeAvailable ? 'available' : 'unavailable'} />
+                        <AndroidPill label="emulator" state={android.emulator} />
+                        <AndroidPill label="images" state={android.systemImages} />
+                        <AndroidPill label="virt" state={android.virtualization} />
+                      </div>
+                    )
+                  })()}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-slate-600" title={node.lastHeartbeatAt}>
                   {formatRelative(node.lastHeartbeatAt)}

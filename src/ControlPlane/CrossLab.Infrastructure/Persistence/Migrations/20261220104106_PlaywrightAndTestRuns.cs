@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Migrations;
 
@@ -31,7 +31,8 @@ namespace CrossLab.Infrastructure.Persistence.Migrations
                 name: "tags",
                 table: "browser_sessions",
                 type: "text[]",
-                nullable: false);
+                nullable: false,
+                defaultValueSql: "'{}'");
 
             migrationBuilder.AddColumn<string>(
                 name: "test_name",

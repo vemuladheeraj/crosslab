@@ -286,7 +286,12 @@ public sealed partial class DockerBrowserRuntime(
             return null;
         }
 
-        // Stop cleanly so ffmpeg finalizes the MP4 trailer before copying.
+        // Signal ffmpeg once with SIGINT so it flushes buffered frames and writes the MP4 trailer.
+        // Sending SIGTERM via `docker stop` forwards twice through timeout/video.sh, aborting the write.
+        await docker.RunAsync(
+            ["exec", videoName, "sh", "-c", "pkill -INT ffmpeg || true; while pgrep -x ffmpeg >/dev/null 2>&1; do sleep 0.2; done"],
+            null,
+            cancellationToken).ConfigureAwait(false);
         await docker.RunAsync(["stop", "--time", "15", videoName], null, cancellationToken).ConfigureAwait(false);
 
         var tempFile = Path.Combine(Path.GetTempPath(), $"crosslab-video-{sessionId:N}-{Guid.NewGuid():N}.mp4");

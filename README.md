@@ -67,7 +67,7 @@ Run each `dotnet run` in its own terminal. The natively run agent is [not yet te
 
 ### Guides
 
-[Manual testing](docs/manual-testing.md) · [Playwright](docs/playwright.md) · [Selenium from C#](docs/selenium-csharp.md) · [API](docs/api.md) · [Browser runtime](docs/browser-runtime.md) · [Docker Compose](docs/docker-compose.md) · [Linux node](docs/linux-node.md) · [Troubleshooting](docs/troubleshooting.md)
+[Getting started](docs/getting-started.md) · [Manual testing](docs/manual-testing.md) · [Playwright](docs/playwright.md) · [Selenium from C#](docs/selenium-csharp.md) · [API](docs/api.md) · [Browser runtime](docs/browser-runtime.md) · [Docker Compose](docs/docker-compose.md) · [Linux node](docs/linux-node.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Configuration
 

@@ -6,7 +6,11 @@ namespace CrossLab.NodeAgent.Android;
 /// <summary>Validates emulator launch options and produces a safe <c>ArgumentList</c> without shell invocation.</summary>
 internal static class EmulatorArgumentBuilder
 {
-    private const int MinConsolePort = 5554;
+    internal const int MinConsolePort = 5554;
+
+    /// <summary>Console ports 5554 to 5584: the range ADB scans for emulators by itself.</summary>
+    internal const int AutomaticPortCount = 16;
+
     private const int MaxConsolePort = 5682;
     private const int MinCpuCores = 1;
     private const int MaxCpuCores = 16;

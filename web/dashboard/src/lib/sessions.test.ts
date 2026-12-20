@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeProblem } from '../api/client'
 import type { SessionDto, SessionState } from '../api/types'
-import { canStop, countSessions, formatDuration, parseRoute } from './sessions'
+import { canStop, countSessions, formatDuration, parseRoute, sessionTitle } from './sessions'
 
 const session = (state: SessionState) => ({ state }) as SessionDto
 
@@ -26,6 +26,13 @@ describe('session helpers', () => {
     ['2026-12-13T12:03:00Z', '2h 03m'],
   ])('duration to %s is %s', (to, expected) => {
     expect(formatDuration('2026-12-13T10:00:00Z', to)).toBe(expected)
+  })
+
+  it('tells Android sessions from browser sessions', () => {
+    const browser = { browser: 'chrome', browserVersion: '159' } as SessionDto
+    expect(sessionTitle(browser)).toBe('chrome 159')
+    const android = { avdName: 'crosslab_pixel', emulatorInstanceId: null, adbSerial: null }
+    expect(sessionTitle({ ...browser, browser: 'android', browserVersion: '', android })).toBe('Android · crosslab_pixel')
   })
 
   it('parses routes', () => {

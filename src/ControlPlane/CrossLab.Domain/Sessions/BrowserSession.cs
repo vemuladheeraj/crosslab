@@ -1,10 +1,18 @@
 namespace CrossLab.Domain.Sessions;
 
-/// <summary>One isolated browser runtime requested by a user.</summary>
+/// <summary>
+/// One isolated runtime requested by a user: a browser, or an Android emulator. Both share this lifecycle;
+/// the name predates Android and is kept so that the stored model does not change.
+/// </summary>
 public sealed class BrowserSession
 {
     public const int MaxFailureLength = 1024;
     public const int MaxTestNameLength = 256;
+    public const int MaxAvdNameLength = 63;
+    public const int MaxAdbSerialLength = 32;
+
+    /// <summary>Environment id and browser name of Android sessions.</summary>
+    public const string AndroidEnvironmentId = "android";
 
     private static readonly Dictionary<SessionState, SessionState[]> Transitions = new()
     {
@@ -85,6 +93,14 @@ public sealed class BrowserSession
 
     public string? WebDriverSessionId { get; private set; }
 
+    /// <summary>The requested AVD; null for browser sessions.</summary>
+    public string? AvdName { get; private set; }
+
+    /// <summary>The node's id of the emulator that served this session.</summary>
+    public Guid? EmulatorInstanceId { get; private set; }
+
+    public string? AdbSerial { get; private set; }
+
     /// <summary>Optimistic concurrency token.</summary>
     public int Version { get; private set; }
 
@@ -148,6 +164,47 @@ public sealed class BrowserSession
             StateChangedAt = now,
             ExpiresAt = now.AddMinutes(timeoutMinutes),
         };
+    }
+
+    public static BrowserSession CreateAndroid(
+        string avdName,
+        double cpuLimit,
+        int memoryMb,
+        int timeoutMinutes,
+        string accessTokenHash,
+        string runtimeSecret,
+        DateTimeOffset now,
+        Guid? testRunId = null,
+        string? testName = null,
+        IEnumerable<string>? tags = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(avdName);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(avdName.Length, MaxAvdNameLength);
+
+        // An emulator has no container image or browser version.
+        var session = Create(
+            AndroidEnvironmentId, AndroidEnvironmentId, string.Empty, "-", SessionMode.Automated,
+            cpuLimit, memoryMb, timeoutMinutes, accessTokenHash, runtimeSecret, now,
+            SessionEngine.Android, recordVideo: false, testRunId, testName, tags);
+        session.Image = string.Empty;
+        session.AvdName = avdName;
+        return session;
+    }
+
+    /// <summary>Records which emulator the node assigned. Only meaningful for a running Android session.</summary>
+    public void AttachEmulator(Guid instanceId, string adbSerial)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(adbSerial);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(adbSerial.Length, MaxAdbSerialLength);
+        if (Engine != SessionEngine.Android || IsTerminal
+            || (EmulatorInstanceId == instanceId && AdbSerial == adbSerial))
+        {
+            return;
+        }
+
+        EmulatorInstanceId = instanceId;
+        AdbSerial = adbSerial;
+        Version++;
     }
 
     public bool CanTransitionTo(SessionState next) =>

@@ -93,7 +93,9 @@ public sealed class EmulatorProcessServiceTests
     public async Task Stop_refuses_unknown_external_and_mismatched_pid_start_time()
     {
         var env = CreateEnvironment(isWindows: false);
-        var avds = new FakeAvdService(new AvdProfile("User_Avd", AvdOwnership.User, AvdProfileState.Ready));
+        var avds = new FakeAvdService(
+            new AvdProfile("User_Avd", AvdOwnership.User, AvdProfileState.Ready),
+            new AvdProfile("Other_Avd", AvdOwnership.User, AvdProfileState.Ready));
         var externalId = Guid.NewGuid();
         var store = new MemoryProcessStore();
         store.Records.Add(new EmulatorProcessRecord(
@@ -110,8 +112,12 @@ public sealed class EmulatorProcessServiceTests
         Assert.False(external.Stopped);
         Assert.Equal(EmulatorErrorCode.ExternalProcessNotOwned, Assert.Single(external.Diagnostics).Code);
 
+        // Until recovery has dealt with the old process, its AVD may still be in use.
+        var blocked = await service.StartAsync(new EmulatorLaunchOptions("User_Avd"), CancellationToken.None);
+        Assert.Equal(EmulatorErrorCode.AlreadyRunning, Assert.Single(blocked.Diagnostics).Code);
+
         // Launch a process whose start time drifts/changes (simulating PID reuse).
-        var started = await service.StartAsync(new EmulatorLaunchOptions("User_Avd"), CancellationToken.None);
+        var started = await service.StartAsync(new EmulatorLaunchOptions("Other_Avd"), CancellationToken.None);
         Assert.True(started.Succeeded);
         launcher.LastProcess!.StartTimeUtc = Now.AddHours(3);
 

@@ -36,6 +36,25 @@ public sealed class AndroidOptions
     [Range(20, 2000)]
     public int EmulatorLogMaxLines { get; set; } = 200;
 
+    /// <summary>How long Android may take to boot once waiting begins. Independent of the process startup timeout.</summary>
+    [Range(30, 900)]
+    public int EmulatorBootTimeoutSeconds { get; set; } = 180;
+
+    /// <summary>Timeout for each ADB command.</summary>
+    [Range(1, 60)]
+    public int AdbCommandTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>How often a ready emulator is checked.</summary>
+    [Range(5, 300)]
+    public int HealthCheckIntervalSeconds { get; set; } = 30;
+
+    /// <summary>How long a session survives an emulator that ADB cannot reach.</summary>
+    [Range(0, 3600)]
+    public int UnhealthySessionTimeoutSeconds { get; set; } = 90;
+
+    /// <summary>Lets sessions use AVDs that CrossLab did not create. Off, so personal AVDs are never offered.</summary>
+    public bool AllowUserAvdSessions { get; set; }
+
     /// <summary>How often the agent refreshes Android host capabilities in the background.</summary>
     [Range(15, 3600)]
     public int RefreshIntervalSeconds { get; set; } = 60;

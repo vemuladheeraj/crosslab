@@ -6,7 +6,8 @@ namespace CrossLab.NodeAgent.Android;
 public sealed partial class AndroidCapabilities(
     IAndroidHostDiscovery discovery,
     IOptions<AndroidOptions> options,
-    ILogger<AndroidCapabilities> logger)
+    ILogger<AndroidCapabilities> logger,
+    IAvdProfileService? avds = null)
 {
     private volatile AndroidHostReport? _current;
     private volatile IReadOnlyList<string> _tags = [];
@@ -26,7 +27,7 @@ public sealed partial class AndroidCapabilities(
 
         var report = await discovery.DiscoverAsync(cancellationToken).ConfigureAwait(false);
         _current = report;
-        _tags = report.ToCapabilityTags();
+        _tags = [.. report.ToCapabilityTags(), .. AvdTags(report, cancellationToken)];
 
         LogDiscovered(
             report.Sdk.State,
@@ -40,6 +41,19 @@ public sealed partial class AndroidCapabilities(
             report.VirtualizationStatus,
             report.IsReadyForAndroidSessions);
     }
+
+    /// <summary>The control plane accepts at most 64 capabilities per node, so the other tags need room too.</summary>
+    private const int MaxAvdTags = 32;
+
+    /// <summary>Names the AVDs that sessions may use, so the control plane can place them.</summary>
+    private IEnumerable<string> AvdTags(AndroidHostReport report, CancellationToken cancellationToken) =>
+        avds is null || !report.IsReadyForAndroidSessions
+            ? []
+            : avds.GetInventory(cancellationToken).Profiles
+                .Where(p => p.State == AvdProfileState.Ready
+                    && (p.Ownership == AvdOwnership.CrossLab || options.Value.AllowUserAvdSessions))
+                .Take(MaxAvdTags)
+                .Select(p => $"android:avd:{p.Name}");
 
     [LoggerMessage(
         Level = LogLevel.Information,

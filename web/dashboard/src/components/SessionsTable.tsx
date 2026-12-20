@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api } from '../api/client'
 import type { SessionDto } from '../api/types'
 import { formatRelative } from '../lib/format'
-import { canStop, formatDuration } from '../lib/sessions'
+import { canStop, formatDuration, sessionTitle } from '../lib/sessions'
 import { StatusBadge } from './StatusBadge'
 import { Empty, ErrorBox, buttonClass, cardClass, secondaryButtonClass } from './ui'
 
@@ -11,7 +11,7 @@ export function SessionsTable({ sessions }: { sessions: SessionDto[] }) {
 
   if (sessions.length === 0) {
     return (
-      <Empty title="No browser sessions yet">
+      <Empty title="No sessions yet">
         <a className={buttonClass} href="#/new">
           New session
         </a>
@@ -31,7 +31,7 @@ export function SessionsTable({ sessions }: { sessions: SessionDto[] }) {
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-4 py-3">Browser</th>
+              <th className="px-4 py-3">Runtime</th>
               <th className="px-4 py-3">Engine</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Mode</th>
@@ -47,7 +47,7 @@ export function SessionsTable({ sessions }: { sessions: SessionDto[] }) {
                 <td className="px-4 py-3">
                   <a className="font-medium text-sky-700 hover:underline" href={`#/sessions/${s.id}`}>
                     {s.testName ? `${s.testName} · ` : ''}
-                    {s.browser} {s.browserVersion}
+                    {sessionTitle(s)}
                   </a>
                   <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
                     <span>{s.id.slice(0, 8)}</span>

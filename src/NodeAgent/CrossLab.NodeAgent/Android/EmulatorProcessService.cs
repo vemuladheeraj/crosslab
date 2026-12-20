@@ -7,7 +7,7 @@ namespace CrossLab.NodeAgent.Android;
 /// <summary>
 /// Launches, tracks, and safely stops CrossLab-launched Android emulator processes.
 /// Process ownership is tracked independently of AVD ownership (persisted with InstanceId, PID, and start time).
-/// Does not implement boot readiness, ADB waiting, or Appium integration.
+/// Boot readiness and health are the job of <see cref="EmulatorReadinessService"/>.
 /// </summary>
 public sealed partial class EmulatorProcessService : IEmulatorProcessService, IDisposable
 {
@@ -20,11 +20,16 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
     private readonly IEmulatorProcessStore _store;
     private readonly AndroidOptions _options;
     private readonly AndroidSdkLocator _locator;
+    private readonly AndroidPathRedactor _redactor;
     private readonly TimeProvider _clock;
     private readonly ILogger<EmulatorProcessService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, TrackedInstance> _instances = new();
     private readonly StringComparer _nameComparer;
+    private readonly IHostProcessTable _processes;
+
+    /// <summary>Records left by an earlier run of the agent whose processes are not yet accounted for.</summary>
+    private readonly ConcurrentDictionary<Guid, EmulatorProcessRecord> _orphans = new();
 
     public EmulatorProcessService(
         IAndroidHostEnvironment environment,
@@ -34,8 +39,10 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
         IEmulatorProcessStore store,
         IOptions<AndroidOptions> options,
         TimeProvider clock,
-        ILogger<EmulatorProcessService> logger)
+        ILogger<EmulatorProcessService> logger,
+        IHostProcessTable? processes = null)
     {
+        _processes = processes ?? new HostProcessTable();
         _environment = environment;
         _runner = runner;
         _avds = avds;
@@ -43,12 +50,15 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
         _store = store;
         _options = options.Value;
         _locator = new AndroidSdkLocator(environment, runner, _options);
+        _redactor = new AndroidPathRedactor(_locator, environment);
         _clock = clock;
         _logger = logger;
         _nameComparer = environment.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
         LoadPersistedRecords();
     }
+
+    public event EventHandler<EmulatorStateChangedEventArgs>? StateChanged;
 
     public async Task<EmulatorStartResult> StartAsync(EmulatorLaunchOptions options, CancellationToken cancellationToken)
     {
@@ -101,11 +111,20 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             }
 
             tracked.MarkStopping();
+            RaiseStateChanged(tracked);
             var grace = TimeSpan.FromSeconds(Math.Clamp(_options.EmulatorStopGraceSeconds, 1, 60));
             try
             {
                 await tracked.Process.TerminateAsync(grace).ConfigureAwait(false);
+                if (!tracked.Process.HasExited)
+                {
+                    var stuck = new EmulatorDiagnostic(EmulatorErrorCode.StopFailed, "The emulator process did not exit in time.");
+                    tracked.AddDiagnostic(stuck);
+                    return new EmulatorStopResult(false, tracked.ToSnapshot(), [stuck]);
+                }
+
                 tracked.MarkExited(EmulatorProcessState.Stopped, tracked.Process.ExitCode, _clock.GetUtcNow());
+                RaiseStateChanged(tracked);
                 PersistActiveRecords();
                 LogStopped(tracked.InstanceId, tracked.AvdName, tracked.ProcessId);
                 return new EmulatorStopResult(true, tracked.ToSnapshot(), []);
@@ -175,10 +194,21 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             return Fail(EmulatorErrorCode.AvdNotReady, $"AVD '{avd.Name}' is {avd.State}: {avd.Problem ?? "cannot launch."}");
         }
 
-        if (_instances.Values.Any(t => _nameComparer.Equals(t.AvdName, avd.Name) && t.IsActive))
+        if (_instances.Values.Any(t => _nameComparer.Equals(t.AvdName, avd.Name) && t.IsActive)
+            || _orphans.Values.Any(r => _nameComparer.Equals(r.AvdName, avd.Name)))
         {
             return Fail(EmulatorErrorCode.AlreadyRunning, $"AVD '{avd.Name}' is already running.");
         }
+
+        if (await FindFreePortAsync(options.ConsolePort, cancellationToken).ConfigureAwait(false) is not { } consolePort)
+        {
+            return Fail(
+                EmulatorErrorCode.PortInUse,
+                options.ConsolePort is { } requested ? $"Console port {requested} is already in use." : "No emulator console port is free.");
+        }
+
+        // Always explicit: the port decides the ADB serial, which must be known to be ours.
+        (args, _) = EmulatorArgumentBuilder.ValidateAndBuild(options with { ConsolePort = consolePort }, _environment);
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -190,7 +220,7 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
         var now = _clock.GetUtcNow();
         var tracked = new TrackedInstance(
             instanceId, avd.Name, avd.Ownership, EmulatorProcessOwnership.CrossLabLaunched,
-            options.ConsolePort, options.DisplayMode, now);
+            consolePort, options.DisplayMode, now);
 
         IEmulatorProcess? launched = null;
         var startupTimeout = TimeSpan.FromSeconds(Math.Clamp(_options.EmulatorStartupTimeoutSeconds, 5, 600));
@@ -204,6 +234,8 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             tracked.Attach(launched);
             _instances[instanceId] = tracked;
             launched.Exited += (_, _) => OnProcessExited(tracked);
+            PersistActiveRecords();
+            RaiseStateChanged(tracked);
 
             // Brief stability window to catch immediate startup failures (bad flags, missing libs, locked AVD).
             // This does NOT wait for Android OS boot readiness.
@@ -222,6 +254,7 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
                     detail);
                 tracked.AddDiagnostic(diag);
                 tracked.MarkExited(EmulatorProcessState.Failed, launched.ExitCode, _clock.GetUtcNow());
+                RaiseStateChanged(tracked);
                 PersistActiveRecords();
                 LogStartFailed(instanceId, avd.Name, diag.Code);
                 return new EmulatorStartResult(tracked.ToSnapshot(), [diag]);
@@ -230,7 +263,16 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             tracked.MarkRunning();
             PersistActiveRecords();
             LogStarted(instanceId, avd.Name, tracked.ProcessId, avd.Ownership);
-            return new EmulatorStartResult(tracked.ToSnapshot(), []);
+            RaiseStateChanged(tracked);
+
+            // An exit just before MarkRunning raised its event too early to be noticed.
+            if (launched.HasExited)
+            {
+                OnProcessExited(tracked);
+            }
+
+            var snapshot = tracked.ToSnapshot();
+            return new EmulatorStartResult(snapshot, snapshot.Diagnostics);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -238,7 +280,8 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             if (launched is not null)
             {
                 await launched.TerminateAsync(grace).ConfigureAwait(false);
-                tracked.MarkExited(EmulatorProcessState.Stopped, launched.ExitCode, _clock.GetUtcNow());
+                MarkGivenUp(tracked, launched, EmulatorProcessState.Stopped);
+                RaiseStateChanged(tracked);
                 PersistActiveRecords();
             }
 
@@ -250,7 +293,8 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             if (launched is not null)
             {
                 await launched.TerminateAsync(grace).ConfigureAwait(false);
-                tracked.MarkExited(EmulatorProcessState.TimedOut, launched.ExitCode, _clock.GetUtcNow());
+                MarkGivenUp(tracked, launched, EmulatorProcessState.TimedOut);
+                RaiseStateChanged(tracked);
                 tracked.AddDiagnostic(diag);
                 PersistActiveRecords();
             }
@@ -258,19 +302,33 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             LogStartFailed(instanceId, avd.Name, diag.Code);
             return new EmulatorStartResult(tracked.Process is not null ? tracked.ToSnapshot() : null, [diag]);
         }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             var diag = new EmulatorDiagnostic(EmulatorErrorCode.ProcessStartFailed, "Failed to start emulator process.", Redact(ex.Message));
             if (launched is not null)
             {
                 await launched.TerminateAsync(grace).ConfigureAwait(false);
-                tracked.MarkExited(EmulatorProcessState.Failed, launched.ExitCode, _clock.GetUtcNow());
+                MarkGivenUp(tracked, launched, EmulatorProcessState.Failed);
+                RaiseStateChanged(tracked);
                 tracked.AddDiagnostic(diag);
                 PersistActiveRecords();
             }
 
             LogStartFailed(instanceId, avd.Name, diag.Code);
             return new EmulatorStartResult(tracked.Process is not null ? tracked.ToSnapshot() : null, [diag]);
+        }
+    }
+
+    /// <summary>A process that survived termination stays active, so its AVD is not launched a second time.</summary>
+    private void MarkGivenUp(TrackedInstance tracked, IEmulatorProcess process, EmulatorProcessState state)
+    {
+        if (process.HasExited)
+        {
+            tracked.MarkExited(state, process.ExitCode, _clock.GetUtcNow());
+        }
+        else
+        {
+            tracked.MarkStopping();
         }
     }
 
@@ -283,10 +341,98 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
                 $"Emulator process terminated unexpectedly with exit code {exitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}.",
                 tracked.Process is { } proc ? Redact(BuildFailureDetail(proc)) : null);
             tracked.AddDiagnostic(diag);
+            RaiseStateChanged(tracked, unexpected: true);
             PersistActiveRecords();
             LogUnexpectedExit(tracked.InstanceId, tracked.AvdName, exitCode, finalState);
         }
     }
+
+    private void RaiseStateChanged(TrackedInstance tracked, bool unexpected = false) =>
+        StateChanged?.Invoke(this, new EmulatorStateChangedEventArgs(tracked.ToSnapshot(), unexpected));
+
+    /// <summary>Skips ports that anything already listens on, such as an emulator the user started.</summary>
+    private async Task<int?> FindFreePortAsync(int? requested, CancellationToken cancellationToken)
+    {
+        var candidates = requested is { } port
+            ? [port]
+            : Enumerable.Range(0, EmulatorArgumentBuilder.AutomaticPortCount).Select(i => EmulatorArgumentBuilder.MinConsolePort + (2 * i));
+        foreach (var candidate in candidates)
+        {
+            if (!_instances.Values.Any(t => t.IsActive && t.ConsolePort == candidate)
+                && !await IsListeningAsync(candidate, cancellationToken).ConfigureAwait(false)
+                && !await IsListeningAsync(candidate + 1, cancellationToken).ConfigureAwait(false))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private Task<bool> IsListeningAsync(int port, CancellationToken cancellationToken) =>
+        _environment.ProbeTcpAsync("127.0.0.1", port, TimeSpan.FromMilliseconds(500), cancellationToken);
+
+    public async Task<IReadOnlyList<EmulatorRecoveryResult>> RecoverOrphansAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var results = new List<EmulatorRecoveryResult>();
+            foreach (var record in _orphans.Values.ToList())
+            {
+                var outcome = await RecoverAsync(record).ConfigureAwait(false);
+                if (outcome != EmulatorRecoveryOutcome.StillRunning)
+                {
+                    _orphans.TryRemove(record.InstanceId, out _);
+                }
+
+                results.Add(new EmulatorRecoveryResult(record.InstanceId, record.AvdName, record.ConsolePort, outcome));
+                LogRecovered(record.InstanceId, record.AvdName, record.ProcessId, outcome);
+            }
+
+            if (results.Count > 0)
+            {
+                PersistActiveRecords();
+            }
+
+            return results;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Terminates a recorded process only when its id, its start time and its executable name all match.
+    /// A process id alone, or a name alone, never proves ownership.
+    /// </summary>
+    private async Task<EmulatorRecoveryOutcome> RecoverAsync(EmulatorProcessRecord record)
+    {
+        using var process = _processes.Find(record.ProcessId);
+        if (process is null)
+        {
+            return EmulatorRecoveryOutcome.AlreadyExited;
+        }
+
+        if (record.ProcessOwnership != EmulatorProcessOwnership.CrossLabLaunched
+            || record.ProcessStartTimeUtc is not { } expected
+            || process.StartTimeUtc is not { } actual
+            || (actual - expected).Duration() > StartTimeTolerance
+            || !IsEmulatorProcessName(process.Name))
+        {
+            return EmulatorRecoveryOutcome.OwnershipUnverified;
+        }
+
+        var grace = TimeSpan.FromSeconds(Math.Clamp(_options.EmulatorStopGraceSeconds, 1, 60));
+        return await process.KillTreeAsync(grace).ConfigureAwait(false)
+            ? EmulatorRecoveryOutcome.Terminated
+            : EmulatorRecoveryOutcome.StillRunning;
+    }
+
+    private static bool IsEmulatorProcessName(string name) =>
+        name.StartsWith("emulator", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("qemu-system", StringComparison.OrdinalIgnoreCase);
 
     private void LoadPersistedRecords()
     {
@@ -294,6 +440,7 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
         {
             var tracked = TrackedInstance.FromPersisted(record);
             _instances[record.InstanceId] = tracked;
+            _orphans[record.InstanceId] = record;
         }
     }
 
@@ -304,6 +451,7 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
             .Select(t => new EmulatorProcessRecord(
                 t.InstanceId, t.AvdName, t.AvdOwnership, t.ProcessOwnership,
                 t.ProcessId!.Value, t.ProcessStartTimeUtc, t.ConsolePort, t.StartedAt))
+            .Concat(_orphans.Values)
             .ToList();
         _store.Save(active);
     }
@@ -338,35 +486,7 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
     private static EmulatorStartResult Fail(EmulatorErrorCode code, string message) =>
         new(null, [new EmulatorDiagnostic(code, message)]);
 
-    private string? Redact(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        var value = text;
-        (string? Path, string Placeholder)[] folders =
-        [
-            (_locator.ResolveAvdHome(), "<avd-home>"),
-            (_locator.ResolveSdkRoot(), "<sdk>"),
-            (_environment.GetEnvironmentVariable(_environment.IsWindows ? "USERPROFILE" : "HOME"), "<home>"),
-        ];
-        foreach (var (path, placeholder) in folders)
-        {
-            if (path?.Length > 3)
-            {
-                value = value.Replace(path, placeholder, StringComparison.OrdinalIgnoreCase);
-                var forwardSlash = path.Replace('\\', '/');
-                if (!string.Equals(forwardSlash, path, StringComparison.Ordinal))
-                {
-                    value = value.Replace(forwardSlash, placeholder, StringComparison.OrdinalIgnoreCase);
-                }
-            }
-        }
-
-        return AndroidHostDiscoveryService.Clip(value);
-    }
+    private string? Redact(string? text) => _redactor.Redact(text);
 
     private sealed class TrackedInstance(
         Guid instanceId,
@@ -516,6 +636,9 @@ public sealed partial class EmulatorProcessService : IEmulatorProcessService, ID
 
         public void Dispose() => Process?.Dispose();
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Recovery of emulator {InstanceId} for AVD {AvdName} (pid={Pid}): {Outcome}")]
+    private partial void LogRecovered(Guid instanceId, string avdName, int pid, EmulatorRecoveryOutcome outcome);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Started emulator {InstanceId} for AVD {AvdName} (pid={Pid}, avdOwnership={AvdOwnership})")]
     private partial void LogStarted(Guid instanceId, string avdName, int? pid, AvdOwnership avdOwnership);

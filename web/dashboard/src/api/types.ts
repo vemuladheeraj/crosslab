@@ -47,7 +47,7 @@ export type SessionState =
 
 export type SessionMode = 'Manual' | 'Automated'
 
-export type SessionEngine = 'Selenium' | 'Playwright'
+export type SessionEngine = 'Selenium' | 'Playwright' | 'Android'
 
 export interface EnvironmentDto {
   id: string
@@ -76,6 +76,14 @@ export interface CreateSessionRequest {
   testRunId?: string
   testName?: string
   tags?: string[]
+  /** Required with environmentId "android". */
+  avdName?: string
+}
+
+export interface AndroidSessionInfo {
+  avdName: string
+  emulatorInstanceId: string | null
+  adbSerial: string | null
 }
 
 export interface SessionDto {
@@ -100,6 +108,8 @@ export interface SessionDto {
   testRunId: string | null
   testName: string | null
   tags: string[]
+  /** Only present for Android sessions. */
+  android?: AndroidSessionInfo
 }
 
 export interface CreateSessionResponse {

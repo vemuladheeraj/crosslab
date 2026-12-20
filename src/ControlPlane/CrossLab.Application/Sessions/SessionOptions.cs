@@ -33,6 +33,13 @@ public sealed class SessionOptions
     /// <summary>Set to false to drive scheduling by hand (tests).</summary>
     public bool CoordinatorEnabled { get; set; } = true;
 
+    /// <summary>Resources reserved for an Android session that does not ask for its own.</summary>
+    [Range(1, 8)]
+    public double AndroidCpu { get; set; } = 2;
+
+    [Range(1024, 16384)]
+    public int AndroidMemoryMb { get; set; } = 4096;
+
     /// <summary>Browser catalogue keyed by environment id.</summary>
     public Dictionary<string, BrowserEnvironment> Environments { get; } = new(StringComparer.OrdinalIgnoreCase);
 }

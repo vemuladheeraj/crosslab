@@ -1,4 +1,5 @@
 using CrossLab.Contracts.Sessions;
+using CrossLab.NodeAgent.Android;
 using CrossLab.NodeAgent.ControlPlane;
 using CrossLab.NodeAgent.Runtime;
 using CrossLab.NodeAgent.State;
@@ -12,6 +13,8 @@ internal sealed partial class SessionSyncWorker(
     AgentIdentity identity,
     RuntimeCapabilities capabilities,
     SessionSupervisor supervisor,
+    AndroidSessionSupervisor android,
+    AndroidCapabilities androidCapabilities,
     IOptions<RuntimeOptions> options,
     TimeProvider clock,
     ILogger<SessionSyncWorker> logger) : BackgroundService
@@ -20,11 +23,6 @@ internal sealed partial class SessionSyncWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.Enabled)
-        {
-            return;
-        }
-
         supervisor.ArtifactUploader = (sessionId, kind, content, fileName, ct) =>
             identity.Current is { } current
                 ? controlPlane.UploadArtifactAsync(current.NodeId, current.NodeSecret, sessionId, kind, content, fileName, ct)
@@ -41,30 +39,43 @@ internal sealed partial class SessionSyncWorker(
             {
                 if (clock.GetUtcNow() >= nextDiscovery)
                 {
-                    await capabilities.RefreshAsync(stoppingToken).ConfigureAwait(false);
+                    if (options.Value.Enabled)
+                    {
+                        await capabilities.RefreshAsync(stoppingToken).ConfigureAwait(false);
+                    }
+
                     nextDiscovery = clock.GetUtcNow().AddSeconds(30);
                 }
 
-                if (capabilities.Current.Count > 0 && identity.Current is { } state)
+                if (HostsSessions() && identity.Current is { } state)
                 {
                     var reports = supervisor.TakeReports(MaxReportsPerSync);
+                    var androidReports = android.TakeReports(MaxReportsPerSync);
                     NodeSyncResponse response;
                     try
                     {
                         response = await controlPlane
-                            .SyncSessionsAsync(state.NodeId, state.NodeSecret, new NodeSyncRequest(reports), stoppingToken)
+                            .SyncSessionsAsync(
+                                state.NodeId, state.NodeSecret, new NodeSyncRequest([.. reports, .. androidReports]), stoppingToken)
                             .ConfigureAwait(false);
                     }
                     catch
                     {
                         supervisor.ReturnReports(reports);
+                        android.ReturnReports(androidReports);
                         throw;
                     }
 
                     lastContact = clock.GetUtcNow();
                     leaseExpired = false;
                     interval = TimeSpan.FromSeconds(Math.Clamp(response.SyncIntervalSeconds, 1, 60));
-                    await supervisor.ReconcileAsync(response.Sessions, stoppingToken).ConfigureAwait(false);
+                    await ReconcileAndroidAsync([.. response.Sessions.Where(IsAndroid)], stoppingToken).ConfigureAwait(false);
+                    if (capabilities.Current.Count > 0)
+                    {
+                        await supervisor
+                            .ReconcileAsync([.. response.Sessions.Where(s => !IsAndroid(s))], stoppingToken)
+                            .ConfigureAwait(false);
+                    }
                 }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -73,7 +84,7 @@ internal sealed partial class SessionSyncWorker(
             }
 
             if (!leaseExpired && (clock.GetUtcNow() - lastContact).TotalSeconds >= options.Value.ControlPlaneLeaseSeconds
-                && capabilities.Current.Count > 0)
+                && HostsSessions())
             {
                 leaseExpired = await TryRemoveAllAsync(stoppingToken).ConfigureAwait(false);
             }
@@ -82,12 +93,38 @@ internal sealed partial class SessionSyncWorker(
         }
     }
 
+    /// <summary>Neither runtime's faults may keep the other from being reconciled.</summary>
+    private async Task ReconcileAndroidAsync(IReadOnlyList<SessionAssignment> assignments, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await android.ReconcileAsync(assignments, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogSyncFailed(ex);
+        }
+    }
+
+    private bool HostsSessions() =>
+        capabilities.Current.Count > 0
+        || androidCapabilities.CurrentReport is { IsRuntimeAvailable: true }
+        || android.HasSessions;
+
+    private static bool IsAndroid(SessionAssignment assignment) =>
+        string.Equals(assignment.Engine, "Android", StringComparison.OrdinalIgnoreCase);
+
     private async Task<bool> TryRemoveAllAsync(CancellationToken cancellationToken)
     {
         try
         {
             LogLeaseExpired(options.Value.ControlPlaneLeaseSeconds);
-            await supervisor.RemoveAllAsync(cancellationToken).ConfigureAwait(false);
+            await android.RemoveAllAsync(cancellationToken).ConfigureAwait(false);
+            if (capabilities.Current.Count > 0)
+            {
+                await supervisor.RemoveAllAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             return true;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -100,6 +137,6 @@ internal sealed partial class SessionSyncWorker(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Session sync failed")]
     private partial void LogSyncFailed(Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "No contact with the control plane for {Seconds}s; removing all session containers")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No contact with the control plane for {Seconds}s; removing all sessions")]
     private partial void LogLeaseExpired(int seconds);
 }

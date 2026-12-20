@@ -56,7 +56,12 @@ builder.Services.AddSingleton<IAvdProfileService, AvdProfileService>();
 builder.Services.AddSingleton<IEmulatorProcessLauncher, EmulatorProcessLauncher>();
 builder.Services.AddSingleton<IEmulatorProcessStore, EmulatorProcessStore>();
 builder.Services.AddSingleton<IEmulatorProcessService, EmulatorProcessService>();
+builder.Services.AddSingleton<IAndroidDeviceService, AndroidDeviceService>();
+builder.Services.AddSingleton<IEmulatorReadinessService, EmulatorReadinessService>();
 builder.Services.AddSingleton<SessionSupervisor>();
+builder.Services.AddSingleton<IHostProcessTable, HostProcessTable>();
+builder.Services.AddSingleton<AndroidResourceReservations>();
+builder.Services.AddSingleton<AndroidSessionSupervisor>();
 builder.Services.AddHttpClient<IBrowserProbe, BrowserProbe>(http => http.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddHttpClient<ControlPlaneClient>((sp, http) =>
 {
@@ -68,6 +73,7 @@ builder.Services.AddHttpForwarder();
 builder.Services.AddHostedService<AgentWorker>();
 builder.Services.AddHostedService<SessionSyncWorker>();
 builder.Services.AddHostedService<AndroidDiscoveryWorker>();
+builder.Services.AddHostedService<AndroidSessionWorker>();
 
 var app = builder.Build();
 app.UseWebSockets();

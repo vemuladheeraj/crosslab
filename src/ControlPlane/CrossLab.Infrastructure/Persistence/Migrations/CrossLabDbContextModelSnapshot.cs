@@ -113,6 +113,16 @@ namespace CrossLab.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("access_token_hash");
 
+                    b.Property<string>("AdbSerial")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("adb_serial");
+
+                    b.Property<string>("AvdName")
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("avd_name");
+
                     b.Property<string>("Browser")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -138,6 +148,10 @@ namespace CrossLab.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<Guid?>("EmulatorInstanceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("emulator_instance_id");
 
                     b.Property<DateTimeOffset?>("EndedAt")
                         .HasColumnType("timestamp with time zone")

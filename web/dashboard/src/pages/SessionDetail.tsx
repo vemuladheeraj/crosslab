@@ -5,7 +5,7 @@ import { BrowserViewer } from '../components/BrowserViewer'
 import { StatusBadge } from '../components/StatusBadge'
 import { ErrorBox, Polled, Section, buttonClass, cardClass, secondaryButtonClass } from '../components/ui'
 import { formatMemory } from '../lib/format'
-import { canStop, formatDuration, isEnded, isLive, isPending } from '../lib/sessions'
+import { canStop, formatDuration, isEnded, isLive, isPending, sessionTitle } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
 
 export function SessionDetail({ id, created }: { id: string; created?: CreateSessionResponse }) {
@@ -85,8 +85,16 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
     ['Duration', formatDuration(session.createdAt, session.endedAt)],
     ['Expires', isEnded(session.state) ? '—' : new Date(session.expiresAt).toLocaleTimeString()],
     ['Cleanup', session.cleanupState],
-    ['Video', session.recordVideo ? 'Recording enabled' : 'Off'],
   ]
+  if (session.android) {
+    facts.push(
+      ['AVD', session.android.avdName],
+      ['Emulator', session.android.emulatorInstanceId ?? 'not started'],
+      ['ADB serial (on the node)', session.android.adbSerial ?? '—'],
+    )
+  } else {
+    facts.push(['Video', session.recordVideo ? 'Recording enabled' : 'Off'])
+  }
   if (session.testName) {
     facts.push(['Test name', session.testName])
   }
@@ -98,9 +106,7 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold">
-            {session.browser} {session.browserVersion}
-          </h2>
+          <h2 className="text-lg font-semibold">{sessionTitle(session)}</h2>
           <StatusBadge status={session.state} />
         </div>
         <div className="flex gap-2">
@@ -175,7 +181,7 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
 
       {isPending(session.state) && (
         <div className="animate-pulse rounded-xl bg-slate-200/60 p-8 text-center text-sm text-slate-600">
-          Preparing the browser…
+          {session.android ? 'Starting the emulator and waiting for Android to boot…' : 'Preparing the browser…'}
         </div>
       )}
       {isLive(session.state) && session.engine === 'Selenium' && session.mode === 'Manual' && (

@@ -88,7 +88,8 @@ public sealed class SessionCoordinator(
                 case SessionState.Allocating or SessionState.Starting:
                     if ((now - session.CreatedAt).TotalSeconds >= _options.StartupTimeoutSeconds)
                     {
-                        session.Fail("The browser did not become ready in time.", now);
+                        var runtime = session.Engine == SessionEngine.Android ? "emulator" : "browser";
+                        session.Fail($"The {runtime} did not become ready in time.", now);
                     }
 
                     break;
@@ -97,7 +98,7 @@ public sealed class SessionCoordinator(
                     session.MarkCollectingEvidence(clock.GetUtcNow());
                     break;
                 case SessionState.CollectingEvidence when inState >= EvidenceTimeout:
-                    session.Fail("The node did not confirm removal of the browser.", now);
+                    session.Fail("The node did not confirm removal of the session's runtime.", now);
                     break;
             }
         }

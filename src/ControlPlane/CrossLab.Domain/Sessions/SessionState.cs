@@ -29,6 +29,9 @@ public enum SessionEngine
 {
     Selenium,
     Playwright,
+
+    /// <summary>A managed Android emulator rather than a browser.</summary>
+    Android,
 }
 
 /// <summary>Whether a runtime container may still exist for the session.</summary>

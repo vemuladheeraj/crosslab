@@ -10,6 +10,9 @@ export const isPending = (state: SessionState) => PENDING.includes(state)
 export const isLive = (state: SessionState) => state === 'Ready' || state === 'Running'
 export const canStop = (state: SessionState) => isPending(state) || isLive(state)
 
+export const sessionTitle = (session: SessionDto) =>
+  session.android ? `Android · ${session.android.avdName}` : `${session.browser} ${session.browserVersion}`
+
 export function countSessions(sessions: SessionDto[]) {
   return {
     active: sessions.filter((s) => !isEnded(s.state) && s.state !== 'Queued').length,

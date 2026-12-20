@@ -24,7 +24,8 @@ public sealed record SessionReport(
     string Phase,
     string? Message = null,
     string? WebDriverSessionId = null,
-    string? ContainerLog = null);
+    string? ContainerLog = null,
+    AndroidSessionInfo? Android = null);
 
 /// <summary>Sent by a node every few seconds: what happened since the last sync.</summary>
 public sealed record NodeSyncRequest(IReadOnlyList<SessionReport> Reports);
@@ -45,6 +46,7 @@ public sealed record SessionAssignment(
     DateTimeOffset ExpiresAt,
     string? RuntimeSecret,
     string Engine = "Selenium",
-    bool RecordVideo = false);
+    bool RecordVideo = false,
+    string? AvdName = null);
 
 public sealed record NodeSyncResponse(IReadOnlyList<SessionAssignment> Sessions, int SyncIntervalSeconds);

@@ -55,7 +55,13 @@ public sealed class SessionService(
             return new CreateSessionResult(null, errors);
         }
 
-        if (!_options.Environments.TryGetValue(request.EnvironmentId ?? string.Empty, out var env))
+        var isAndroid = string.Equals(request.EnvironmentId, BrowserSession.AndroidEnvironmentId, StringComparison.OrdinalIgnoreCase);
+        BrowserEnvironment? env = null;
+        if (isAndroid)
+        {
+            await ValidateAndroidAsync(request, errors, cancellationToken).ConfigureAwait(false);
+        }
+        else if (!_options.Environments.TryGetValue(request.EnvironmentId ?? string.Empty, out env))
         {
             errors[nameof(request.EnvironmentId)] = ["Unknown environment."];
         }
@@ -91,7 +97,7 @@ public sealed class SessionService(
             errors[nameof(request.TestRunId)] = ["Unknown test run."];
         }
 
-        if (errors.Count > 0 || env is null)
+        if (errors.Count > 0 || (env is null && !isAndroid))
         {
             return new CreateSessionResult(null, errors);
         }
@@ -102,18 +108,23 @@ public sealed class SessionService(
             return new CreateSessionResult(null, null, LimitReached: true);
         }
 
-        var engine = ParseEngine(env.Engine);
+        var engine = env is null ? SessionEngine.Android : ParseEngine(env.Engine);
         var now = clock.GetUtcNow();
         var token = NodeSecrets.Generate();
-        var session = BrowserSession.Create(
-            request.EnvironmentId!.ToLowerInvariant(), env.Browser, env.Version, env.Image, mode,
-            request.Cpu ?? env.Cpu, request.MemoryMb ?? env.MemoryMb, timeout,
-            NodeSecrets.Hash(token), NodeSecrets.Generate(), now,
-            engine,
-            recordVideo: request.RecordVideo && engine == SessionEngine.Selenium,
-            testRunId: request.TestRunId,
-            testName: request.TestName,
-            tags: request.Tags);
+        var session = env is null
+            ? BrowserSession.CreateAndroid(
+                request.AvdName!, request.Cpu ?? _options.AndroidCpu, request.MemoryMb ?? _options.AndroidMemoryMb, timeout,
+                NodeSecrets.Hash(token), NodeSecrets.Generate(), now,
+                request.TestRunId, request.TestName, request.Tags)
+            : BrowserSession.Create(
+                request.EnvironmentId!.ToLowerInvariant(), env.Browser, env.Version, env.Image, mode,
+                request.Cpu ?? env.Cpu, request.MemoryMb ?? env.MemoryMb, timeout,
+                NodeSecrets.Hash(token), NodeSecrets.Generate(), now,
+                engine,
+                recordVideo: request.RecordVideo && engine == SessionEngine.Selenium,
+                testRunId: request.TestRunId,
+                testName: request.TestName,
+                tags: request.Tags);
         sessions.Add(session);
         sessions.RecordState(session, now, "Session requested.");
         session.Enqueue(now);
@@ -123,7 +134,11 @@ public sealed class SessionService(
 
         string webDriverUrl;
         string? playwrightUrl = null;
-        if (engine == SessionEngine.Playwright)
+        if (engine == SessionEngine.Android)
+        {
+            webDriverUrl = string.Empty;
+        }
+        else if (engine == SessionEngine.Playwright)
         {
             webDriverUrl = string.Empty;
             var pwUri = new UriBuilder(new Uri(_options.PublicUrl, $"{ApiRoutes.Playwright}/{session.Id:N}"));
@@ -144,6 +159,40 @@ public sealed class SessionService(
         return new CreateSessionResult(new CreateSessionResponse(session.ToDto(null), token, webDriverUrl, playwrightUrl), null);
     }
 
+    private async Task ValidateAndroidAsync(
+        CreateSessionRequest request, Dictionary<string, string[]> errors, CancellationToken cancellationToken)
+    {
+        if (!string.Equals(request.Mode, nameof(SessionMode.Automated), StringComparison.OrdinalIgnoreCase))
+        {
+            errors[nameof(request.Mode)] = ["Android sessions support Automated mode only."];
+        }
+
+        if (request.AvdName is not { } name || !IsValidAvdName(name))
+        {
+            errors[nameof(request.AvdName)] = ["Give the name of an AVD: letters, digits, '.', '_' or '-', at most 63 characters."];
+            return;
+        }
+
+        var cpu = request.Cpu ?? _options.AndroidCpu;
+        if (cpu != Math.Floor(cpu))
+        {
+            errors[nameof(request.Cpu)] = ["An emulator needs a whole number of CPU cores."];
+            return;
+        }
+
+        var memory = request.MemoryMb ?? _options.AndroidMemoryMb;
+        var all = await nodes.ListAsync(cancellationToken).ConfigureAwait(false);
+        if (!all.Any(n => SessionScheduler.IsAndroidCompatible(n, name, cpu, memory)))
+        {
+            errors[nameof(request.AvdName)] = ["No online Android-ready node offers this AVD with the requested resources."];
+        }
+    }
+
+    private static bool IsValidAvdName(string name) =>
+        name.Length is > 0 and <= BrowserSession.MaxAvdNameLength
+        && char.IsAsciiLetterOrDigit(name[0])
+        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+
     public async Task<IReadOnlyList<SessionDto>> ListAsync(CancellationToken cancellationToken)
     {
         var list = await sessions.ListAsync(200, cancellationToken).ConfigureAwait(false);
@@ -162,8 +211,10 @@ public sealed class SessionService(
         return list.Select(item => item.ToDto(item.NodeId is { } id ? names.GetValueOrDefault(id) : null)).ToList();
     }
 
+    /// <summary>The engine of a browser environment. Android is not configured as one.</summary>
     public static SessionEngine ParseEngine(string? engine) =>
         Enum.TryParse<SessionEngine>(engine, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+            && parsed != SessionEngine.Android
             ? parsed
             : SessionEngine.Selenium;
 

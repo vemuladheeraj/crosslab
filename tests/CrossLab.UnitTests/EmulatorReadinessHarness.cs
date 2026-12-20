@@ -14,12 +14,20 @@ internal sealed class EmulatorReadinessHarness : IAsyncDisposable
     public static readonly TimeSpan HealthInterval = TimeSpan.FromSeconds(30);
 
     public EmulatorReadinessHarness(
-        bool hasAdb = true, FakeStore? store = null, IHostProcessTable? hostProcesses = null, AndroidOptions? settings = null)
+        bool hasAdb = true,
+        FakeStore? store = null,
+        IHostProcessTable? hostProcesses = null,
+        AndroidOptions? settings = null,
+        bool hasEmulator = true,
+        bool resetStartupStability = true)
     {
-        Environment = new FakeEnvironment(hasAdb);
+        Environment = new FakeEnvironment(hasAdb, hasEmulator);
         Store = store ?? new FakeStore();
         settings ??= new AndroidOptions();
-        settings.EmulatorStartupStabilityMs = 0;
+        if (resetStartupStability)
+        {
+            settings.EmulatorStartupStabilityMs = 0;
+        }
         var options = Options.Create(settings);
         Settings = options;
         Processes = new EmulatorProcessService(
@@ -347,9 +355,14 @@ internal sealed class FakeEnvironment : IAndroidHostEnvironment
     private const string SdkRoot = "/home/alice/android-sdk";
     private readonly HashSet<string> _files;
 
-    public FakeEnvironment(bool hasAdb)
+    public FakeEnvironment(bool hasAdb, bool hasEmulator = true)
     {
-        _files = [Path.Combine(SdkRoot, "emulator", "emulator")];
+        _files = [];
+        if (hasEmulator)
+        {
+            _files.Add(Path.Combine(SdkRoot, "emulator", "emulator"));
+        }
+
         if (hasAdb)
         {
             _files.Add(Path.Combine(SdkRoot, "platform-tools", "adb"));

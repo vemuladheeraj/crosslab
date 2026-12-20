@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace CrossLab.NodeAgent.Android;
 
-public sealed class AndroidOptions
+public sealed class AndroidOptions : IValidatableObject
 {
     public const string SectionName = "Agent:Android";
 
@@ -55,7 +55,29 @@ public sealed class AndroidOptions
     /// <summary>Lets sessions use AVDs that CrossLab did not create. Off, so personal AVDs are never offered.</summary>
     public bool AllowUserAvdSessions { get; set; }
 
+    /// <summary>Optional Appium server and UiAutomator2 driver management settings (disabled by default).</summary>
+    public AppiumOptions Appium { get; set; } = new();
+
     /// <summary>How often the agent refreshes Android host capabilities in the background.</summary>
     [Range(15, 3600)]
     public int RefreshIntervalSeconds { get; set; } = 60;
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Appium.Enabled && !Enabled)
+        {
+            yield return new ValidationResult(
+                "Agent:Android:Appium:Enabled cannot be true when Agent:Android:Enabled is false.",
+                [nameof(Appium)]);
+        }
+
+        var results = new List<ValidationResult>();
+        Validator.TryValidateObject(Appium, new ValidationContext(Appium), results, validateAllProperties: true);
+        foreach (var result in results)
+        {
+            yield return new ValidationResult(
+                result.ErrorMessage,
+                result.MemberNames.Select(m => $"{nameof(Appium)}.{m}"));
+        }
+    }
 }

@@ -1,0 +1,140 @@
+# Android Appium Server & UiAutomator2 Management (Phase 4, Milestone 4.3.1)
+
+CrossLab node agents can optionally discover Node.js, npm, Appium, and the UiAutomator2 driver, verify driver compatibility, launch one loopback-bound Appium server per node without a shell, monitor its `/status` endpoint, track process ownership, and stop it cleanly on shutdown or restart recovery.
+
+Appium management is **disabled by default** (`Agent:Android:Appium:Enabled = false`). CrossLab remains responsible for Android emulator lifecycle management; Appium never owns emulator processes.
+
+> **Scope**: Milestone 4.3.1 covers installation discovery, driver verification, server lifecycle, health monitoring, capability tags, and a compact dashboard indicator. UiAutomator2 session creation, Android test execution, the Appium WebDriver gateway, and APK installation belong to later Phase 4.3 milestones.
+
+## Architecture & Single-Server Decision
+
+- All code lives inside `CrossLab.NodeAgent/Android/` alongside the existing Android host discovery, AVD, emulator, and readiness services.
+- **Reused abstractions**: `IAndroidHostEnvironment`, `IProcessRunner`, `IEmulatorProcessLauncher` / `IEmulatorProcess`, `IHostProcessTable`, `AndroidLogRedactor`, and `AgentOptions.StateDirectory` (no duplicate process management infrastructure).
+- **One Appium server per node**: For the current architecture, a single loopback-bound Appium server per node (`127.0.0.1:4723` by default) is sufficient because Appium routes concurrent device sessions by `udid`. Multi-server orchestration is intentionally deferred until needed.
+
+## Prerequisites & Manual Installation
+
+CrossLab **never** installs or upgrades Node.js, Appium, or drivers automatically during Node Agent startup.
+
+| Requirement | Notes |
+|---|---|
+| Node.js (LTS recommended) | Tested live on Windows with Node.js `v26.8.2` |
+| npm | Tested live on Windows with npm `11.19.1` |
+| Appium | Tested live on Windows with Appium `4.1.0` |
+| UiAutomator2 driver | Tested live on Windows with `appium-uiautomator2-driver` `10.8.5` (`^4.0.0-beta.8`) |
+| Android SDK (`ANDROID_SDK_ROOT`) | Required by UiAutomator2 and CrossLab's emulator runtime |
+| Java (`JAVA_HOME`) | Required by Android tooling / UiAutomator2 |
+
+Manual installation commands:
+
+```bash
+# Install Appium globally
+npm install -g appium
+
+# Install the UiAutomator2 driver
+appium driver install uiautomator2
+
+# Verify installation and driver version
+appium --version
+appium driver list --installed --json
+```
+
+## Configuration (`Agent:Android:Appium`)
+
+```json
+"Agent": {
+  "Android": {
+    "Enabled": true,
+    "Appium": {
+      "Enabled": false,
+      "AppiumExecutablePath": null,
+      "AppiumHost": "127.0.0.1",
+      "AppiumPort": 4723,
+      "StartupTimeoutSeconds": 60,
+      "CommandTimeoutSeconds": 30,
+      "HealthCheckIntervalSeconds": 30,
+      "LogMaxLines": 200,
+      "StopGraceSeconds": 10
+    }
+  }
+}
+```
+
+### Validation Rules
+- `AppiumHost`: must be a loopback address (`127.0.0.1`, `::1`, or `localhost`). Non-loopback bindings (`0.0.0.0`, `::`, LAN/public IPs) are rejected at startup.
+- `AppiumPort`: `1024..65535`.
+- `AppiumExecutablePath`: optional; when set, must be an absolute path without control characters. Never falls back silently if missing or invalid.
+- `StartupTimeoutSeconds`: `5..300`; `CommandTimeoutSeconds`: `1..120`; `HealthCheckIntervalSeconds`: `5..300`; `LogMaxLines`: `20..2000`; `StopGraceSeconds`: `1..60`.
+- Conflict rule: `Agent:Android:Appium:Enabled` cannot be `true` when `Agent:Android:Enabled` is `false`.
+
+## Discovery & Driver Compatibility
+
+`AppiumDiscoveryService` checks in order:
+1. **Node.js**: resolves `node` on `PATH` (`where`/`which`) and runs `node --version`.
+2. **npm**: checks `npm` presence on `PATH` without running `.cmd`/`.ps1` wrappers through a shell.
+3. **Appium**: uses explicit `AppiumExecutablePath` when configured; otherwise checks `PATH` and standard global npm locations. Runs `--version`.
+4. **UiAutomator2 driver**: runs `driver list --installed --json`, checks `installed`, reads `version` and `appiumVersion` range, and validates compatibility via `AppiumVersionMatcher` (supporting caret, tilde, comparators, OR-branches, and pre-release ranges like `^4.0.0-beta.8`).
+
+States reported: `Available`, `Unavailable`, `Unsupported` (incompatible driver range or unsupported executable format), or `Unknown` (driver query or JSON parse failure).
+
+When prerequisites are missing or unsupported, Appium remains inactive with a warning log — the Node Agent continues normally and **Android emulator readiness (`android:ready`) is never downgraded**.
+
+## Server Lifecycle & Health Monitoring
+
+`AppiumServerService` transitions through `Stopped → Starting → Ready ↔ Unhealthy → Stopping → Stopped` (with terminal `Failed` / `TimedOut`).
+
+- **Port safety**: Probes `AppiumHost:AppiumPort` before launch; if anything already listens, startup fails with `PortInUse` without touching the external process.
+- **Safe launch arguments**:
+  `--address <host> --port <port> --base-path / --log-no-colors --log-level info`
+  Never passes `--allow-insecure`, `--relaxed-security`, or `--cors`.
+- **Readiness**: Polls `GET http://<host>:<port>/status` (no redirects) until JSON `value.ready` is `true`, or until `StartupTimeoutSeconds` expires / process exits / caller cancels.
+- **Health monitoring**: Background loop polls `/status` every `HealthCheckIntervalSeconds`, transitioning `Ready ↔ Unhealthy`. Unexpected process exit immediately transitions to `Failed` via the `Exited` event.
+- **Idempotency**: Duplicate `StartAsync` while `Starting`/`Ready` returns the active instance; duplicate `StopAsync` while `Stopped` succeeds cleanly.
+- **Ownership & restart recovery**: Active metadata (`InstanceId`, `ProcessId`, `ProcessStartTimeUtc`, `Host`, `Port`, `LaunchedAt`) is persisted to `appium-server-process.json` alongside `node-state.json`. On restart, `RecoverOrphanAsync` terminates a recorded process **only** when PID, start time (±2 s), and process name (`node*` or `appium*`) all match.
+- **Diagnostics**: Bounded stdout/stderr captured in `EmulatorLogBuffer`; paths redacted via `AndroidLogRedactor`.
+
+## Capability Tags & Dashboard
+
+When `Agent:Android:Appium:Enabled` is `true`, these privacy-safe tags are emitted alongside existing Android tags (zero tags emitted when disabled):
+
+- `android:appium:enabled`
+- `android:appium:server:<state>`
+- `android:appium:server:running` (only when `Ready`)
+- `android:appium:driver:uiautomator2:<state>`
+
+No absolute paths, usernames, or environment variables are ever emitted. `RuntimeCapabilities` and `GatewayUrl()` are untouched.
+
+In the dashboard (`NodesTable.tsx`), compact `appium:` and `uiautomator2:` pills appear only when `android:appium:*` tags are present on a node.
+
+## Security & Isolation
+
+- Bound strictly to loopback (`127.0.0.1`, `::1`, or `localhost`); never exposed externally.
+- No shell invocation (`ProcessStartInfo.ArgumentList`, stdin closed immediately).
+- No `--allow-insecure`, `--relaxed-security`, or public ADB server exposure.
+- External Appium processes are never attached to or terminated.
+- Host paths and usernames are stripped from capability tags, dashboard UI, and redacted diagnostics.
+
+## Windows vs. Linux Differences
+
+| Aspect | Windows | Linux |
+|---|---|---|
+| Discovery lookup | `where` | `which` |
+| Launching Appium | Resolves `.cmd`/`.bat`/`.ps1` shims to sibling `node_modules\appium\index.js` (or `build\lib\main.js`) and executes `node.exe` directly — no shell | Executes binary or JS entrypoint directly (via `node` for `.js`/`.mjs`/`.cjs`) |
+| Standard fallback paths | `%APPDATA%\npm\node_modules\appium\index.js`, `build\lib\main.js` | `/usr/local/bin/appium`, `/usr/bin/appium` |
+| Live validation status (4.3.1) | **Validated live** (`Node 26.8.2`, `npm 11.19.1`, `Appium 4.1.0`, `UiAutomator2 10.8.5`, `/status`, restart recovery) | **Pending** (unit-tested with mocks; WSL2 Ubuntu 24.04 has no native `node` / `appium` installed) |
+
+## Troubleshooting
+
+- **Appium not started / `NodeNotFound`**: Install Node.js LTS and verify `node --version` works on `PATH`.
+- **`AppiumNotFound`**: Install with `npm install -g appium`, or set `Agent:Android:Appium:AppiumExecutablePath` to the absolute path of `appium` / `index.js`.
+- **`DriverMissing`**: Run `appium driver install uiautomator2` as the same user running the Node Agent.
+- **`DriverIncompatible`**: Install a UiAutomator2 driver version compatible with your installed Appium major version.
+- **`PortInUse`**: Change `Agent:Android:Appium:AppiumPort` or stop the conflicting process manually. CrossLab refuses to touch external processes.
+- **Windows execution policy**: `appium.ps1` does not matter — CrossLab resolves the JS entrypoint and invokes `node.exe` directly without PowerShell or `cmd.exe`.
+
+## Known Limitations
+
+- One managed Appium server per node (no multi-server orchestration).
+- No UiAutomator2 session creation, WebDriver gateway, or APK install yet (Phase 4.3.2+).
+- Live Appium validation was executed on Windows only; native Linux Appium execution is pending installation of Node.js/Appium/UiAutomator2 on Linux.
+- Docker Compose agent has no Android SDK or Appium; run the agent natively on the host.

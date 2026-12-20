@@ -301,7 +301,11 @@ public sealed partial class AndroidSessionSupervisor(
 
                     break;
                 default:
-                    return Describe("The emulator stopped unexpectedly.", problem, null);
+                    var mismatch = health is { Diagnostics: [.., { Code: EmulatorReadinessCode.DeviceMismatch }] };
+                    return Describe(
+                        mismatch ? "The emulator failed identity verification." : "The emulator stopped unexpectedly.",
+                        problem,
+                        null);
             }
         }
     }
@@ -381,6 +385,7 @@ public sealed partial class AndroidSessionSupervisor(
 
             reservations.Release(id);
             tracked.CleanedUp = true;
+            LogCleanedUp(id, tracked.InstanceId);
             return true;
         }
         finally
@@ -418,4 +423,7 @@ public sealed partial class AndroidSessionSupervisor(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not stop emulator {InstanceId} of session {SessionId}; will retry")]
     private partial void LogStopFailed(Guid sessionId, Guid instanceId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Cleaned up Android session {SessionId} (instance={InstanceId}) and released reservation")]
+    private partial void LogCleanedUp(Guid sessionId, Guid? instanceId);
 }

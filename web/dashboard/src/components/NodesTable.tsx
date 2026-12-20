@@ -106,6 +106,21 @@ export function NodesTable({ nodes }: { nodes: NodeDto[] }) {
                         <AndroidPill label="emulator" state={android.emulator} />
                         <AndroidPill label="images" state={android.systemImages} />
                         <AndroidPill label="virt" state={android.virtualization} />
+                        {android.appium && (
+                          <>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                                android.appium.running
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : androidTone[android.appium.server]
+                              }`}
+                              title={`Appium server: ${android.appium.running ? 'running' : android.appium.server}`}
+                            >
+                              appium: {android.appium.running ? 'running' : android.appium.server}
+                            </span>
+                            <AndroidPill label="uiautomator2" state={android.appium.uiautomator2} />
+                          </>
+                        )}
                       </div>
                     )
                   })()}

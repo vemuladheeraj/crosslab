@@ -40,7 +40,7 @@ export function App() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-4">
           <div className="flex items-center gap-3">
-            <img src="/favicon.svg" alt="" className="size-8" />
+            <img src="/logo.png" alt="" className="size-12" />
             <div>
               <h1 className="text-lg font-semibold">CrossLab</h1>
               <p className="text-xs text-slate-500">Self-hosted browser &amp; device testing</p>

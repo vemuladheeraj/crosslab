@@ -2,6 +2,13 @@ import type { EnvironmentDto, NodeDto } from '../api/types'
 
 export type CapabilityState = 'available' | 'unavailable' | 'unsupported' | 'unknown'
 
+export interface AppiumCapabilitySummary {
+  enabled: boolean
+  server: CapabilityState
+  running: boolean
+  uiautomator2: CapabilityState
+}
+
 export interface AndroidCapabilitySummary {
   hasAndroidInfo: boolean
   runtimeAvailable: boolean
@@ -9,6 +16,7 @@ export interface AndroidCapabilitySummary {
   systemImages: CapabilityState
   virtualization: CapabilityState
   ready: boolean
+  appium: AppiumCapabilitySummary | null
 }
 
 function readState(capabilities: string[], key: string): CapabilityState {
@@ -27,6 +35,16 @@ export function parseAndroidCapabilities(capabilities: string[]): AndroidCapabil
     return null
   }
 
+  const hasAppium = capabilities.some((c) => c.startsWith('android:appium:'))
+  const appium: AppiumCapabilitySummary | null = hasAppium
+    ? {
+        enabled: capabilities.includes('android:appium:enabled'),
+        server: readState(capabilities, 'appium:server'),
+        running: capabilities.includes('android:appium:server:running'),
+        uiautomator2: readState(capabilities, 'appium:driver:uiautomator2'),
+      }
+    : null
+
   return {
     hasAndroidInfo,
     runtimeAvailable: capabilities.includes('android:runtime:available'),
@@ -34,6 +52,7 @@ export function parseAndroidCapabilities(capabilities: string[]): AndroidCapabil
     systemImages: readState(capabilities, 'system-images'),
     virtualization: readState(capabilities, 'virtualization'),
     ready: capabilities.includes('android:ready'),
+    appium,
   }
 }
 

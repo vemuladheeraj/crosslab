@@ -225,7 +225,7 @@ public class NodeAgentRuntimeTests
         Assert.Contains("--security-opt no-new-privileges", line, StringComparison.Ordinal);
         Assert.Contains("--label crosslab.engine=playwright", line, StringComparison.Ordinal);
         Assert.Contains("--publish 127.0.0.1::3000", line, StringComparison.Ordinal);
-        Assert.EndsWith("npx playwright run-server --port 3000 --host 0.0.0.0", line, StringComparison.Ordinal);
+        Assert.EndsWith("npx --yes playwright@1.66.0 run-server --port 3000 --host 0.0.0.0", line, StringComparison.Ordinal);
     }
 
     [Fact]

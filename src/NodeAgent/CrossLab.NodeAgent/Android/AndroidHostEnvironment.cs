@@ -9,9 +9,12 @@ namespace CrossLab.NodeAgent.Android;
 /// <summary>Executes CLI probes directly without a shell, with per-probe timeout and cancellation cleanup.</summary>
 public sealed class ProcessRunner : IProcessRunner
 {
+    private static readonly TimeSpan KillGracePeriod = TimeSpan.FromSeconds(5);
+
     public async Task<CommandResult> RunAsync(
         string fileName,
         IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string>? environment,
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
@@ -20,6 +23,7 @@ public sealed class ProcessRunner : IProcessRunner
 
         var start = new ProcessStartInfo(fileName)
         {
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -30,6 +34,11 @@ public sealed class ProcessRunner : IProcessRunner
             start.ArgumentList.Add(arg);
         }
 
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment[name] = value;
+        }
+
         Process process;
         try
         {
@@ -37,7 +46,7 @@ public sealed class ProcessRunner : IProcessRunner
         }
         catch (Win32Exception ex)
         {
-            return new CommandResult(-1, string.Empty, ex.Message);
+            return new CommandResult(IProcessRunner.NotStartedExitCode, string.Empty, ex.Message);
         }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -45,6 +54,8 @@ public sealed class ProcessRunner : IProcessRunner
 
         using (process)
         {
+            // Tools that unexpectedly prompt read end-of-file instead of waiting forever.
+            process.StandardInput.Close();
             var output = process.StandardOutput.ReadToEndAsync(linked.Token);
             var error = process.StandardError.ReadToEndAsync(linked.Token);
             try
@@ -57,18 +68,19 @@ public sealed class ProcessRunner : IProcessRunner
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                TryKill(process);
+                await KillAsync(process).ConfigureAwait(false);
                 throw;
             }
             catch (OperationCanceledException)
             {
-                TryKill(process);
-                return new CommandResult(-2, string.Empty, $"Probe timed out after {timeout.TotalSeconds:0.#}s.");
+                await KillAsync(process).ConfigureAwait(false);
+                return new CommandResult(IProcessRunner.TimedOutExitCode, string.Empty, $"Process timed out after {timeout.TotalSeconds:0.#}s.");
             }
         }
     }
 
-    private static void TryKill(Process process)
+    /// <summary>Waits briefly for the exit, so callers can clean up files the process had open.</summary>
+    private static async Task KillAsync(Process process)
     {
         try
         {
@@ -76,10 +88,13 @@ public sealed class ProcessRunner : IProcessRunner
             {
                 process.Kill(entireProcessTree: true);
             }
+
+            using var grace = new CancellationTokenSource(KillGracePeriod);
+            await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or OperationCanceledException)
         {
-            // Process already exited.
+            // Process already exited, or did not exit within the grace period.
         }
     }
 }

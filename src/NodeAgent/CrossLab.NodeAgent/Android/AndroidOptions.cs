@@ -16,6 +16,10 @@ public sealed class AndroidOptions
     [Range(1, 60)]
     public int ProbeTimeoutSeconds { get; set; } = 10;
 
+    /// <summary>Timeout for one <c>avdmanager create avd</c> run.</summary>
+    [Range(10, 600)]
+    public int AvdCreateTimeoutSeconds { get; set; } = 120;
+
     /// <summary>How often the agent refreshes Android host capabilities in the background.</summary>
     [Range(15, 3600)]
     public int RefreshIntervalSeconds { get; set; } = 60;

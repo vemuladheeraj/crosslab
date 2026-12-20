@@ -4,11 +4,26 @@ namespace CrossLab.NodeAgent.Android;
 
 public interface IProcessRunner
 {
+    /// <summary>Reported as <see cref="CommandResult.ExitCode"/> when the executable could not be started.</summary>
+    const int NotStartedExitCode = -1;
+
+    /// <summary>Reported as <see cref="CommandResult.ExitCode"/> when the process was killed after its timeout.</summary>
+    const int TimedOutExitCode = -2;
+
+    /// <param name="environment">Extra variables for the child process, added to the inherited ones.</param>
+    Task<CommandResult> RunAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string>? environment,
+        TimeSpan timeout,
+        CancellationToken cancellationToken);
+
     Task<CommandResult> RunAsync(
         string fileName,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken) =>
+        RunAsync(fileName, arguments, null, timeout, cancellationToken);
 }
 
 public interface IAndroidHostEnvironment

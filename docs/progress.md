@@ -1,6 +1,6 @@
 # CrossLab Project Progress
 
-Last updated: **2026-12-20** · Phase 4.1 & 4.2.1 merged into `main`; Milestone 4.2.2 on `feature/phase-4-2-2-emulator-startup`
+Last updated: **2026-12-20** · Phases 4.1 to 4.2.2 merged into `main`; Milestones 4.2.3 and 4.2.4 on `feature/phase-4-2-3-emulator-readiness`
 
 CrossLab is an open-source, self-hosted browser and device testing platform. It orchestrates proven runtimes (Selenium standalone containers, Playwright remote server, and later Android Emulator/Appium) behind one .NET 10 control plane, node agent fleet, API, and React dashboard.
 
@@ -91,7 +91,23 @@ CrossLab is an open-source, self-hosted browser and device testing platform. It 
     - Verified 2026-12-20: 145 unit and 27 integration tests pass on Windows and in the Linux .NET 10 SDK container; `dotnet format --verify-no-changes`, `docker compose config` and the dashboard (typecheck, 21 tests, build) pass
     - Creation, duplicate rejection and cancellation cleanup also checked against a real SDK on Windows; real-container E2E tests not run
   - **Milestone 4.2.2 — Emulator provisioning & startup**: implemented on `feature/phase-4-2-2-emulator-startup` with strict process ownership (separate from AVD ownership, persisted with `InstanceId`/`PID`/`StartTimeUtc`), validated resource/display/network/`AdditionalArgs` builder, bounded stdout/stderr capture, cancellation/crash handling, and safe stop rules; see [docs/android-emulator.md](android-emulator.md)
-  - Later milestones (not started): boot readiness (4.2.3), Appium UiAutomator2, APK install, logcat, screen recording, manual control
+  - **Milestone 4.2.3 — Boot readiness & health monitoring**: implemented on `feature/phase-4-2-3-emulator-readiness`, awaiting review. ADB device states, readiness checks (boot property, package manager, activity and window services), a lifecycle state machine separate from the process state, boot timeout, cancellable health monitoring with recovery, and redacted diagnostics; see [docs/android-emulator.md](android-emulator.md)
+    - Verified 2026-12-20 on Windows: 198 unit and 27 integration tests pass; dashboard (typecheck, tests, build), `docker compose config` and the EF model check pass; `dotnet format --verify-no-changes` passes in the Linux .NET 10 SDK container
+    - ADB and emulator processes are mocked; not run against a real emulator. Real-container browser E2E tests not run
+  - **Milestone 4.2.4 — Android sessions & cleanup**: implemented on the same branch, awaiting review. Android sessions in the existing session model, AVD-aware scheduling, node reservations, one cleanup path for every ending, restart recovery that only stops processes proven to be ours, dashboard support, and migration `20261220152639_AndroidSessions` (three nullable columns); see [docs/android-emulator.md](android-emulator.md#android-sessions)
+    - Verified 2026-12-20 on Windows: 231 unit, 39 integration and 23 dashboard tests pass. The migration was applied to a populated PostgreSQL 17 database by the API at startup, and rolled back and re-applied with `dotnet ef`
+    - ADB and emulator processes are mocked; not run against a real emulator. Real-container browser E2E tests not run
+  - **Milestone 4.2.5 — Android runtime E2E validation & hardening**: validated live on **Windows 11 (WHPX)** and **Linux WSL2 Ubuntu 24.04 (KVM)**, plus isolated real-container browser E2E; see [docs/android-runtime-validation.md](android-runtime-validation.md)
+    - Verified live on Windows (`android-tv` API 36, ~57–75s) and Linux (`aosp_atd` API 36, ~57–68s quiet host): discovery, AVD inventory, cold boot & ADB readiness, health monitor, duplicate stop, cancellation, artifact redaction, sequential & concurrent same-AVD queueing, crash detection, agent restart recovery, external emulator isolation, and session expiry
+    - Verified live against isolated `crosslab-val` Compose stack: `BrowserSessionTests` (6/6), Chrome video MP4 (`session.mp4`, `ftypiso5`), Selenium Edge, Playwright Chromium & Firefox with `PlaywrightTrace` upload
+    - Fixed startup/restart capability-wipe race (`AgentWorker` / `AndroidCapabilities.InitialRefreshCompleted`), Playwright unpinned `npx` revision mismatch (`DockerBrowserRuntime.PlaywrightPackage`), cleanup/reservation-release logging, and `DeviceMismatch` failure messaging
+    - Added dedicated suites: `tests/CrossLab.E2E.Tests/AndroidSessionTests.cs` (env-gated) and `tests/CrossLab.UnitTests/AndroidEndToEndScenarioTests.cs` (Scenarios A–E)
+    - Verified: 253 unit, 39 integration, 23 dashboard tests, EF model check, `docker compose config`, and Linux `dotnet format --verify-no-changes` (`LINUX_FORMAT_OK`)
+  - **Milestone 4.3.1 — Appium server & UiAutomator2 driver management**: optional loopback-bound Appium management (`Agent:Android:Appium:Enabled = false` by default), reusing existing process/table/redaction abstractions; see [docs/android-appium.md](android-appium.md)
+    - Discovers Node.js, npm, Appium (no shell; resolves Windows shims to JS entrypoint), version, and UiAutomator2 driver with semver compatibility check; never auto-installs or upgrades
+    - Single managed loopback server per node with `/status` readiness & health monitoring, ownership-guarded `appium-server-process.json` restart recovery, privacy-safe `android:appium:*` tags, and compact dashboard pills
+    - Verified: 277 unit (24 new Appium tests), 39 integration, 24 dashboard tests, EF model check, `docker compose config`; live Windows validation passed (`Node 26.8.2`, `Appium 4.1.0`, `UiAutomator2 10.8.5`, `/status`, restart recovery); Linux live Appium pending (no native `node`/`appium` in WSL2)
+  - Later milestones: UiAutomator2 sessions, Appium gateway, APK install, logcat, screen recording, manual control
 - **Phase 5 — Hybrid fleet & Security**: TLS between clients, control plane, and nodes; user authentication & roles; multi-instance API support
 - **Later ideas**: macOS nodes, Safari, iOS simulators, Kubernetes deployment
 

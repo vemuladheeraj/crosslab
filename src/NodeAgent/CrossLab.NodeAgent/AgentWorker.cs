@@ -1,3 +1,4 @@
+using CrossLab.NodeAgent.Android;
 using CrossLab.NodeAgent.ControlPlane;
 using CrossLab.NodeAgent.Host;
 using CrossLab.NodeAgent.State;
@@ -12,12 +13,20 @@ internal sealed partial class AgentWorker(
     HostInfoProvider host,
     AgentIdentity identity,
     IOptions<AgentOptions> options,
-    ILogger<AgentWorker> logger) : BackgroundService
+    ILogger<AgentWorker> logger,
+    AndroidCapabilities? android = null) : BackgroundService
 {
     private static readonly TimeSpan DefaultHeartbeat = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan InitialDiscoveryWait = TimeSpan.FromSeconds(10);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (android is not null)
+        {
+            // Avoid overwriting persisted Android capability tags with an empty heartbeat on agent startup/restart.
+            await Task.WhenAny(android.InitialRefreshCompleted, Task.Delay(InitialDiscoveryWait, stoppingToken)).ConfigureAwait(false);
+        }
+
         var retryDelay = TimeSpan.FromSeconds(1);
         var maxRetry = TimeSpan.FromSeconds(options.Value.MaxRetryDelaySeconds);
         AgentState? state = null;

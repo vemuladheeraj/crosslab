@@ -53,6 +53,7 @@ public enum EmulatorErrorCode
     AvdNotFound,
     AvdNotReady,
     AlreadyRunning,
+    PortInUse,
     ProcessStartFailed,
     ProcessExitedEarly,
     TimedOut,
@@ -122,9 +123,37 @@ public sealed record EmulatorStartResult(EmulatorInstance? Instance, IReadOnlyLi
 
 public sealed record EmulatorStopResult(bool Stopped, EmulatorInstance? Instance, IReadOnlyList<EmulatorDiagnostic> Diagnostics);
 
+/// <param name="unexpected">True if the process ended without CrossLab asking it to.</param>
+public sealed class EmulatorStateChangedEventArgs(EmulatorInstance instance, bool unexpected) : EventArgs
+{
+    public EmulatorInstance Instance { get; } = instance;
+
+    public bool Unexpected { get; } = unexpected;
+}
+
+public enum EmulatorRecoveryOutcome
+{
+    /// <summary>No process has the recorded id any more.</summary>
+    AlreadyExited,
+
+    /// <summary>The recorded process was proven to be ours and was stopped.</summary>
+    Terminated,
+
+    /// <summary>The process with the recorded id cannot be proven to be ours. It is left alone.</summary>
+    OwnershipUnverified,
+
+    /// <summary>The process is ours but did not stop. Recovery is tried again later.</summary>
+    StillRunning,
+}
+
+public sealed record EmulatorRecoveryResult(Guid InstanceId, string AvdName, int? ConsolePort, EmulatorRecoveryOutcome Outcome);
+
 /// <summary>Starts, tracks, and safely stops CrossLab-launched Android emulator processes.</summary>
 public interface IEmulatorProcessService
 {
+    /// <summary>Raised after every process state change. Handlers must return quickly and must not start or stop emulators.</summary>
+    event EventHandler<EmulatorStateChangedEventArgs>? StateChanged;
+
     Task<EmulatorStartResult> StartAsync(EmulatorLaunchOptions options, CancellationToken cancellationToken);
 
     /// <summary>
@@ -136,4 +165,7 @@ public interface IEmulatorProcessService
     EmulatorInstance? Find(Guid instanceId);
 
     IReadOnlyList<EmulatorInstance> List();
+
+    /// <summary>Deals with emulators recorded by an earlier run of the agent. Safe to repeat.</summary>
+    Task<IReadOnlyList<EmulatorRecoveryResult>> RecoverOrphansAsync(CancellationToken cancellationToken);
 }

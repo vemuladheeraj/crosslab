@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace CrossLab.Contracts.Sessions;
 
 /// <summary>A browser offered in the catalogue.</summary>
@@ -26,7 +28,14 @@ public sealed record CreateSessionRequest(
     bool RecordVideo = false,
     Guid? TestRunId = null,
     string? TestName = null,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    string? AvdName = null);
+
+/// <summary>
+/// The emulator behind an Android session. The serial identifies it on its node only; clients are not
+/// given ADB access.
+/// </summary>
+public sealed record AndroidSessionInfo(string AvdName, Guid? EmulatorInstanceId = null, string? AdbSerial = null);
 
 /// <summary>
 /// Returned once on creation. <see cref="AccessToken"/>, <see cref="WebDriverUrl"/> and
@@ -59,7 +68,8 @@ public sealed record SessionDto(
     bool RecordVideo = false,
     Guid? TestRunId = null,
     string? TestName = null,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AndroidSessionInfo? Android = null);
 
 /// <summary>How to watch a running session. The ticket expires after a few minutes.</summary>
 public sealed record SessionConnectionDto(string ViewerPath, string ViewerPassword, DateTimeOffset ExpiresAt);

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo.png" alt="CrossLab: self-hosted device and browser testing" width="480" />
+</p>
+
 # CrossLab
 
 **Open-source, self-hosted browser and device testing.** CrossLab lets developers and QA engineers run manual and automated tests on desktop browsers, Android browsers and native Android apps, on infrastructure they own.

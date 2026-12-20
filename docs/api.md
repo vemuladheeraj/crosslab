@@ -12,7 +12,7 @@ Errors use RFC 7807 problem details. There is no user authentication yet; see [S
 | POST | `/api/v1/nodes/{id}/drain`, `/api/v1/nodes/{id}/undrain` | Pause or resume scheduling on a node |
 | GET | `/api/v1/environments` | Browser catalogue with availability (`Selenium` and `Playwright`) |
 | GET | `/api/v1/sessions` | Latest sessions, newest first; optional `?state=`, `?browser=`, `?engine=`, `?testRunId=`, `?limit=` |
-| POST | `/api/v1/sessions` | `201` with the session, `accessToken`, `webDriverUrl` (Selenium) and `playwrightUrl` (Playwright) |
+| POST | `/api/v1/sessions` | `201` with the session, `accessToken`, `webDriverUrl` (Selenium) and `playwrightUrl` (Playwright). Android sessions have neither |
 | GET | `/api/v1/sessions/{id}` | One session, or `404` |
 | POST | `/api/v1/sessions/{id}/stop` | The session. Safe to repeat |
 | GET | `/api/v1/sessions/{id}/events` | Lifecycle history |
@@ -36,6 +36,8 @@ Create request:
 
 `mode` is `Manual` or `Automated` (Playwright supports `Automated` only). The last seven fields are optional (timeout 1–240, CPU 0.5–8, memory 1024–16384).
 
+For an Android emulator use `"environmentId": "android"`, `"mode": "Automated"` and `"avdName"`. The session then has an `android` object (`avdName`, `emulatorInstanceId`, `adbSerial`); see [android-emulator.md](android-emulator.md#android-sessions).
+
 ## Node agents
 
 | Method | Route | Auth |
@@ -51,4 +53,4 @@ Create request:
 
 Failures: `AllocationFailed`, `StartupFailed`, `ExecutionFailed`, `TimedOut`, `Cancelled` (stopped before it was ready).
 
-`cleanupState` is `Pending` until the node confirms the container is gone, then `Done`.
+`cleanupState` is `Pending` until the node confirms the container or emulator is gone, then `Done`.

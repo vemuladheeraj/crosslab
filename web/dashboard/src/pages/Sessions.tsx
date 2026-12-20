@@ -36,6 +36,7 @@ export function Sessions() {
           <option value="">All engines</option>
           <option value="Selenium">Selenium</option>
           <option value="Playwright">Playwright</option>
+          <option value="Android">Android</option>
         </select>
         <select className={selectClass} value={browser} onChange={(e) => setBrowser(e.target.value)} aria-label="Filter by browser">
           <option value="">All browsers</option>

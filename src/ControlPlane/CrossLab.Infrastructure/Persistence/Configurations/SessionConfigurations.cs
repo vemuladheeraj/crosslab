@@ -36,6 +36,9 @@ internal sealed class BrowserSessionConfiguration : IEntityTypeConfiguration<Bro
         builder.Property(s => s.AccessTokenHash).HasColumnName("access_token_hash").HasMaxLength(128).IsRequired();
         builder.Property(s => s.RuntimeSecret).HasColumnName("runtime_secret").HasMaxLength(128);
         builder.Property(s => s.WebDriverSessionId).HasColumnName("webdriver_session_id").HasMaxLength(128);
+        builder.Property(s => s.AvdName).HasColumnName("avd_name").HasMaxLength(BrowserSession.MaxAvdNameLength);
+        builder.Property(s => s.EmulatorInstanceId).HasColumnName("emulator_instance_id");
+        builder.Property(s => s.AdbSerial).HasColumnName("adb_serial").HasMaxLength(BrowserSession.MaxAdbSerialLength);
         builder.Property(s => s.Version).HasColumnName("version").IsConcurrencyToken();
         builder.HasIndex(s => s.State);
         builder.HasIndex(s => s.Cleanup);

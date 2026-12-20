@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { api } from '../api/client'
 import type { CreateSessionResponse, EnvironmentDto, SessionMode, TestRunDto } from '../api/types'
 import { Empty, ErrorBox, Polled, Section, buttonClass, cardClass } from '../components/ui'
+import { androidEnvironment, listAndroidAvds } from '../lib/android'
 import { usePolling } from '../lib/usePolling'
 
 const fieldClass = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm'
@@ -11,16 +12,20 @@ type OnCreated = (created: CreateSessionResponse) => void
 export function NewSession({ environmentId, onCreated }: { environmentId?: string; onCreated: OnCreated }) {
   const environments = usePolling(api.environments, 5000)
   const runs = usePolling(api.runs, 10_000)
+  const nodes = usePolling(api.nodes, 5000)
+  const avds = listAndroidAvds(nodes.data ?? [])
 
   return (
     <Section title="New session">
       <Polled state={environments}>
         {(data) => {
-          const available = data.filter((e) => e.available)
+          const available = [...data.filter((e) => e.available), ...(avds.length > 0 ? [androidEnvironment] : [])]
           return available.length === 0 ? (
-            <Empty title="No browser is available">Start a node agent with access to Docker, then try again.</Empty>
+            <Empty title="No browser or emulator is available">
+              Start a node agent with access to Docker, or one with the Android SDK and a CrossLab AVD, then try again.
+            </Empty>
           ) : (
-            <Form environments={available} runs={runs.data ?? []} initial={environmentId} onCreated={onCreated} />
+            <Form environments={available} avds={avds} runs={runs.data ?? []} initial={environmentId} onCreated={onCreated} />
           )
         }}
       </Polled>
@@ -30,16 +35,19 @@ export function NewSession({ environmentId, onCreated }: { environmentId?: strin
 
 function Form({
   environments,
+  avds,
   runs,
   initial,
   onCreated,
 }: {
   environments: EnvironmentDto[]
+  avds: string[]
   runs: TestRunDto[]
   initial?: string
   onCreated: OnCreated
 }) {
   const [selected, setSelected] = useState(initial)
+  const [selectedAvd, setSelectedAvd] = useState('')
   const [mode, setMode] = useState<SessionMode>('Manual')
   const [timeout, setTimeoutMinutes] = useState(30)
   const [cpu, setCpu] = useState('')
@@ -52,7 +60,10 @@ function Form({
   const [error, setError] = useState<string>()
   const environment = environments.find((e) => e.id === selected) ?? environments[0]!
   const isPlaywright = environment.engine === 'Playwright'
-  const effectiveMode: SessionMode = isPlaywright ? 'Automated' : mode
+  const isAndroid = environment.engine === 'Android'
+  const isSelenium = !isPlaywright && !isAndroid
+  const avd = avds.includes(selectedAvd) ? selectedAvd : avds[0]
+  const effectiveMode: SessionMode = isSelenium ? mode : 'Automated'
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -69,10 +80,11 @@ function Form({
         timeoutMinutes: timeout,
         cpu: cpu ? Number(cpu) : undefined,
         memoryMb: memory ? Number(memory) : undefined,
-        recordVideo: !isPlaywright && recordVideo,
+        recordVideo: isSelenium && recordVideo,
         testRunId: testRunId || undefined,
         testName: testName.trim() || undefined,
         tags: parsedTags.length > 0 ? parsedTags : undefined,
+        avdName: isAndroid ? avd : undefined,
       })
       .then(onCreated)
       .catch((e: Error) => {
@@ -85,30 +97,46 @@ function Form({
     <form onSubmit={submit} className={`max-w-xl space-y-4 p-4 ${cardClass}`}>
       {error && <ErrorBox>{error}</ErrorBox>}
       <label className="block text-sm font-medium">
-        Browser and version
+        Browser or device
         <select className={fieldClass} value={environment.id} onChange={(e) => setSelected(e.target.value)}>
           {environments.map((e) => (
             <option key={e.id} value={e.id}>
-              {e.displayName} ({e.engine}) — version {e.browserVersion}
+              {e.engine === 'Android' ? e.displayName : `${e.displayName} (${e.engine}) — version ${e.browserVersion}`}
             </option>
           ))}
         </select>
       </label>
+      {isAndroid && (
+        <label className="block text-sm font-medium">
+          Android virtual device
+          <select className={fieldClass} value={avd} onChange={(e) => setSelectedAvd(e.target.value)}>
+            {avds.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="block text-sm font-medium">
         Mode
         <select
           className={fieldClass}
           value={effectiveMode}
-          disabled={isPlaywright}
+          disabled={!isSelenium}
           onChange={(e) => setMode(e.target.value as SessionMode)}
         >
-          {!isPlaywright && <option value="Manual">Manual — use the browser here</option>}
+          {isSelenium && <option value="Manual">Manual — use the browser here</option>}
           <option value="Automated">
-            {isPlaywright ? 'Automated — connect a Playwright client' : 'Automated — connect a Selenium test'}
+            {isAndroid
+              ? 'Automated — emulator only, no remote access yet'
+              : isPlaywright
+                ? 'Automated — connect a Playwright client'
+                : 'Automated — connect a Selenium test'}
           </option>
         </select>
       </label>
-      {!isPlaywright && (
+      {isSelenium && (
         <label className="flex items-center gap-2 text-sm font-medium">
           <input
             type="checkbox"
@@ -171,9 +199,9 @@ function Form({
           <input
             className={fieldClass}
             type="number"
-            min={0.5}
+            min={isAndroid ? 1 : 0.5}
             max={8}
-            step={0.5}
+            step={isAndroid ? 1 : 0.5}
             placeholder={String(environment.cpu)}
             value={cpu}
             onChange={(e) => setCpu(e.target.value)}

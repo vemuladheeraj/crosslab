@@ -26,6 +26,26 @@ public static class SessionScheduler
             && node.MemoryMb >= memoryMb;
     }
 
+    public static string AvdCapability(string avdName)
+    {
+        ArgumentNullException.ThrowIfNull(avdName);
+        // Nodes' capability tags are stored in lower case.
+#pragma warning disable CA1308
+        return $"android:avd:{avdName.ToLowerInvariant()}";
+#pragma warning restore CA1308
+    }
+
+    /// <summary>The node could run this AVD if it were idle. Android sessions need no gateway.</summary>
+    public static bool IsAndroidCompatible(ExecutionNode node, string avdName, double cpu, int memoryMb)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.Status == NodeStatus.Online
+            && node.Capabilities.Contains("android:ready")
+            && node.Capabilities.Contains(AvdCapability(avdName))
+            && node.CpuCount >= cpu
+            && node.MemoryMb >= memoryMb;
+    }
+
     /// <summary>Picks the compatible node with the most free memory, or null if all are full.</summary>
     public static ExecutionNode? SelectNode(
         BrowserSession session,
@@ -37,7 +57,12 @@ public static class SessionScheduler
         ArgumentNullException.ThrowIfNull(openSessions);
 
         return nodes
-            .Where(n => IsCompatible(n, session.Browser, session.Engine, session.CpuLimit, session.MemoryMb))
+            .Where(n => session.Engine == SessionEngine.Android
+                ? IsAndroidCompatible(n, session.AvdName!, session.CpuLimit, session.MemoryMb)
+                    // One emulator per AVD on a node, held until the node confirms removal.
+                    && !openSessions.Any(s => s.NodeId == n.Id && s.HoldsNodeResources
+                        && string.Equals(s.AvdName, session.AvdName, StringComparison.OrdinalIgnoreCase))
+                : IsCompatible(n, session.Browser, session.Engine, session.CpuLimit, session.MemoryMb))
             .Select(n =>
             {
                 var held = openSessions.Where(s => s.NodeId == n.Id && s.HoldsNodeResources).ToList();

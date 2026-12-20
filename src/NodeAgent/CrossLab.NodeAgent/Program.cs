@@ -51,12 +51,22 @@ builder.Services.AddSingleton<RuntimeCapabilities>();
 builder.Services.AddSingleton<IProcessRunner, ProcessRunner>();
 builder.Services.AddSingleton<IAndroidHostEnvironment, AndroidHostEnvironment>();
 builder.Services.AddSingleton<IAndroidHostDiscovery, AndroidHostDiscoveryService>();
+builder.Services.AddSingleton<IAppiumDiscoveryService, AppiumDiscoveryService>();
+builder.Services.AddSingleton<IAppiumProcessStore, AppiumProcessStore>();
+builder.Services.AddHttpClient<IAppiumStatusProbe, AppiumStatusProbe>(http => http.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<IAppiumServerService, AppiumServerService>();
 builder.Services.AddSingleton<AndroidCapabilities>();
 builder.Services.AddSingleton<IAvdProfileService, AvdProfileService>();
 builder.Services.AddSingleton<IEmulatorProcessLauncher, EmulatorProcessLauncher>();
 builder.Services.AddSingleton<IEmulatorProcessStore, EmulatorProcessStore>();
 builder.Services.AddSingleton<IEmulatorProcessService, EmulatorProcessService>();
+builder.Services.AddSingleton<IAndroidDeviceService, AndroidDeviceService>();
+builder.Services.AddSingleton<IEmulatorReadinessService, EmulatorReadinessService>();
 builder.Services.AddSingleton<SessionSupervisor>();
+builder.Services.AddSingleton<IHostProcessTable, HostProcessTable>();
+builder.Services.AddSingleton<AndroidResourceReservations>();
+builder.Services.AddSingleton<AndroidSessionSupervisor>();
 builder.Services.AddHttpClient<IBrowserProbe, BrowserProbe>(http => http.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddHttpClient<ControlPlaneClient>((sp, http) =>
 {
@@ -68,6 +78,8 @@ builder.Services.AddHttpForwarder();
 builder.Services.AddHostedService<AgentWorker>();
 builder.Services.AddHostedService<SessionSyncWorker>();
 builder.Services.AddHostedService<AndroidDiscoveryWorker>();
+builder.Services.AddHostedService<AppiumWorker>();
+builder.Services.AddHostedService<AndroidSessionWorker>();
 
 var app = builder.Build();
 app.UseWebSockets();

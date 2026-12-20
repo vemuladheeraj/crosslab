@@ -28,7 +28,8 @@ internal static class SessionMapping
         s.RecordVideo,
         s.TestRunId,
         s.TestName,
-        s.Tags);
+        s.Tags,
+        s.AvdName is { } avd ? new AndroidSessionInfo(avd, s.EmulatorInstanceId, s.AdbSerial) : null);
 
     public static void RecordState(this ISessionRepository sessions, BrowserSession session, DateTimeOffset now, string? detail = null) =>
         sessions.AddEvent(SessionEvent.Create(
@@ -38,7 +39,8 @@ internal static class SessionMapping
             now));
 
     public static GatewayTarget? GatewayTargetFor(BrowserSession session, ExecutionNode? node) =>
-        node?.GatewayUrl is { } url && session.RuntimeSecret is { } secret
+        // Android sessions have nothing to reach through a gateway.
+        session.Engine != SessionEngine.Android && node?.GatewayUrl is { } url && session.RuntimeSecret is { } secret
             ? new GatewayTarget(new Uri(url), session.Id, secret)
             : null;
 }

@@ -46,7 +46,8 @@ public sealed class NodeSessionSyncService(
             {
                 var now = clock.GetUtcNow();
                 session.MarkStarting(now);
-                sessions.RecordState(session, now, $"Node '{node.Name}' is starting the browser.");
+                var runtime = session.Engine == SessionEngine.Android ? "emulator" : "browser";
+                sessions.RecordState(session, now, $"Node '{node.Name}' is starting the {runtime}.");
             }
 
             var remove = session.IsTerminal || session.State == SessionState.CollectingEvidence;
@@ -60,9 +61,10 @@ public sealed class NodeSessionSyncService(
                 session.CpuLimit,
                 session.MemoryMb,
                 session.ExpiresAt,
-                remove ? null : session.RuntimeSecret,
+                remove || session.Engine == SessionEngine.Android ? null : session.RuntimeSecret,
                 session.Engine.ToString(),
-                session.RecordVideo));
+                session.RecordVideo,
+                session.AvdName));
         }
 
         await SaveAsync(cancellationToken).ConfigureAwait(false);
@@ -116,6 +118,11 @@ public sealed class NodeSessionSyncService(
 
         var now = clock.GetUtcNow();
         var before = session.State;
+        if (report.Android is { EmulatorInstanceId: { } instanceId, AdbSerial: { Length: > 0 and <= BrowserSession.MaxAdbSerialLength } serial })
+        {
+            session.AttachEmulator(instanceId, serial);
+        }
+
         switch (report.Phase)
         {
             case SessionPhases.Starting when !session.IsTerminal:
@@ -141,7 +148,7 @@ public sealed class NodeSessionSyncService(
                 }
                 else if (!session.IsTerminal)
                 {
-                    session.Fail("The node removed the browser unexpectedly.", now);
+                    session.Fail("The node removed the session's runtime unexpectedly.", now);
                 }
 
                 session.ConfirmCleanup();

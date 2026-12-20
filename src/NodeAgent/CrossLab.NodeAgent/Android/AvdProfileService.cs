@@ -12,6 +12,7 @@ public sealed partial class AvdProfileService(
 {
     private readonly AndroidOptions _options = options.Value;
     private readonly AndroidSdkLocator _locator = new(environment, runner, options.Value);
+    private readonly AndroidPathRedactor _redactor = new(new AndroidSdkLocator(environment, runner, options.Value), environment);
     private readonly SemaphoreSlim _creating = new(1, 1);
 
     public IReadOnlyList<AvdDeviceProfile> DeviceProfiles => AvdDeviceProfiles.All;
@@ -299,31 +300,7 @@ public sealed partial class AvdProfileService(
         return Redact(error > 0 ? text[error..] : text);
     }
 
-    /// <summary>Replaces machine-specific folders, which usually contain the user name, before text leaves this service.</summary>
-    private string? Redact(string text)
-    {
-        (string? Path, string Placeholder)[] folders =
-        [
-            (_locator.ResolveAvdHome(), "<avd-home>"),
-            (_locator.ResolveSdkRoot(), "<sdk>"),
-            (environment.GetEnvironmentVariable(environment.IsWindows ? "USERPROFILE" : "HOME"), "<home>"),
-        ];
-        foreach (var (path, placeholder) in folders)
-        {
-            // A bare root such as "/" would replace every separator.
-            if (path?.Length > 3)
-            {
-                text = text.Replace(path, placeholder, StringComparison.OrdinalIgnoreCase);
-                var forwardSlash = path.Replace('\\', '/');
-                if (!string.Equals(forwardSlash, path, StringComparison.Ordinal))
-                {
-                    text = text.Replace(forwardSlash, placeholder, StringComparison.OrdinalIgnoreCase);
-                }
-            }
-        }
-
-        return AndroidHostDiscoveryService.Clip(text);
-    }
+    private string? Redact(string text) => _redactor.Redact(text);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Created managed AVD {Name} from {Package}")]
     private partial void LogCreated(string name, string package);

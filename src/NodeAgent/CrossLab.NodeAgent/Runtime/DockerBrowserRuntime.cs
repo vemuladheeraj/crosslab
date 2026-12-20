@@ -188,7 +188,7 @@ public sealed partial class DockerBrowserRuntime(
             [
                 "--entrypoint", "timeout", assignment.Image,
                 "--signal=TERM", "--kill-after=10", lifetimeSeconds.ToString(CultureInfo.InvariantCulture),
-                "npx", "playwright", "run-server", "--port", PlaywrightPort.ToString(CultureInfo.InvariantCulture), "--host", "0.0.0.0",
+                "npx", "--yes", PlaywrightPackage(assignment.Image), "run-server", "--port", PlaywrightPort.ToString(CultureInfo.InvariantCulture), "--host", "0.0.0.0",
             ]);
             return (arguments, environment);
         }
@@ -411,6 +411,29 @@ public sealed partial class DockerBrowserRuntime(
             ["inspect", "--format", "{{index .Config.Labels \"crosslab.engine\"}}", containerName], null, cancellationToken)
             .ConfigureAwait(false);
         return result.Succeeded ? result.Output.Trim() : "selenium";
+    }
+
+    /// <summary>
+    /// Pins the <c>playwright</c> npm package to the image tag version (e.g. <c>v1.66.0-noble</c> -> <c>playwright@1.66.0</c>)
+    /// so <c>npx</c> never downloads a newer release whose bundled browser revisions differ from the image.
+    /// </summary>
+    internal static string PlaywrightPackage(string image)
+    {
+        var tagIndex = image.LastIndexOf(':');
+        if (tagIndex < 0 || tagIndex == image.Length - 1)
+        {
+            return "playwright";
+        }
+
+        var tag = image[(tagIndex + 1)..];
+        if (tag.StartsWith('v'))
+        {
+            tag = tag[1..];
+        }
+
+        var dash = tag.IndexOf('-', StringComparison.Ordinal);
+        var version = dash > 0 ? tag[..dash] : tag;
+        return Version.TryParse(version, out _) ? $"playwright@{version}" : "playwright";
     }
 
     private static bool IsPlaywright(string? engine) =>

@@ -85,7 +85,9 @@ CrossLab is an open-source, self-hosted browser and device testing platform. It 
 - Test native Windows node agent (`PublishedPort` connectivity & Windows Service) and a remote Linux node
 
 ### Next Roadmap Phases
-- **Phase 4 — Android**: Android Emulator management on Windows nodes, Appium UiAutomator2, APK install, logcat, screen recording, manual control
+- **Phase 4 — Android**:
+  - **Milestone 4.1 — Host capability discovery**: implemented in `CrossLab.NodeAgent/Android/` with passive ADB TCP probe, cautious virtualization detection, privacy-safe capability tags, dashboard node indicators, unit tests, and [docs/android-discovery.md](android-discovery.md)
+  - Later milestones (not started): AVD management, emulator lifecycle, Appium UiAutomator2, APK install, logcat, screen recording, manual control
 - **Phase 5 — Hybrid fleet & Security**: TLS between clients, control plane, and nodes; user authentication & roles; multi-instance API support
 - **Later ideas**: macOS nodes, Safari, iOS simulators, Kubernetes deployment
 

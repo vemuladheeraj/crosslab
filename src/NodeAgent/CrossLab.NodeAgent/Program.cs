@@ -1,4 +1,5 @@
 using CrossLab.NodeAgent;
+using CrossLab.NodeAgent.Android;
 using CrossLab.NodeAgent.ControlPlane;
 using CrossLab.NodeAgent.Gateway;
 using CrossLab.NodeAgent.Host;
@@ -32,6 +33,10 @@ builder.Services.AddOptions<GatewayOptions>()
     .Bind(builder.Configuration.GetSection(GatewayOptions.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
+builder.Services.AddOptions<AndroidOptions>()
+    .Bind(builder.Configuration.GetSection(AndroidOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
 builder.WebHost.UseUrls(
     builder.Configuration[$"{GatewayOptions.SectionName}:{nameof(GatewayOptions.ListenUrl)}"] ?? new GatewayOptions().ListenUrl);
@@ -43,6 +48,10 @@ builder.Services.AddSingleton<HostInfoProvider>();
 builder.Services.AddSingleton<IDockerCli, DockerCli>();
 builder.Services.AddSingleton<IBrowserRuntime, DockerBrowserRuntime>();
 builder.Services.AddSingleton<RuntimeCapabilities>();
+builder.Services.AddSingleton<IProcessRunner, ProcessRunner>();
+builder.Services.AddSingleton<IAndroidHostEnvironment, AndroidHostEnvironment>();
+builder.Services.AddSingleton<IAndroidHostDiscovery, AndroidHostDiscoveryService>();
+builder.Services.AddSingleton<AndroidCapabilities>();
 builder.Services.AddSingleton<SessionSupervisor>();
 builder.Services.AddHttpClient<IBrowserProbe, BrowserProbe>(http => http.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddHttpClient<ControlPlaneClient>((sp, http) =>
@@ -54,6 +63,7 @@ builder.Services.AddHttpClient<ControlPlaneClient>((sp, http) =>
 builder.Services.AddHttpForwarder();
 builder.Services.AddHostedService<AgentWorker>();
 builder.Services.AddHostedService<SessionSyncWorker>();
+builder.Services.AddHostedService<AndroidDiscoveryWorker>();
 
 var app = builder.Build();
 app.UseWebSockets();

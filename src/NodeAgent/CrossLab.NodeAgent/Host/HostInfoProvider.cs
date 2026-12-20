@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using CrossLab.Contracts.Nodes;
+using CrossLab.NodeAgent.Android;
 using CrossLab.NodeAgent.Runtime;
 using Microsoft.Extensions.Options;
 
@@ -10,7 +11,8 @@ namespace CrossLab.NodeAgent.Host;
 public sealed class HostInfoProvider(
     IOptions<AgentOptions> options,
     IOptions<GatewayOptions> gateway,
-    RuntimeCapabilities runtime)
+    RuntimeCapabilities runtime,
+    AndroidCapabilities? android = null)
 {
     public static readonly string AgentVersion =
         typeof(HostInfoProvider).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
@@ -49,6 +51,6 @@ public sealed class HostInfoProvider(
             : OperatingSystem.IsLinux() ? "os:linux"
             : OperatingSystem.IsMacOS() ? "os:macos"
             : "os:other";
-        return [os, .. runtime.Current, .. options.Value.Capabilities];
+        return [os, .. runtime.Current, .. android?.CurrentTags ?? [], .. options.Value.Capabilities];
     }
 }

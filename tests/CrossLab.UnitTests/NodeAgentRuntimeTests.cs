@@ -256,6 +256,27 @@ public class NodeAgentRuntimeTests
     }
 
     [Fact]
+    public async Task List_excludes_video_sidecars_and_keeps_browser_containers()
+    {
+        var browserWithRole = Guid.NewGuid();
+        var legacyBrowser = Guid.NewGuid();
+        var videoSidecar = Guid.NewGuid();
+        var docker = new FakeDocker
+        {
+            Result = new CommandResult(
+                0,
+                $"{browserWithRole}|running|browser\n{legacyBrowser}|running|\n{videoSidecar}|running|video\n",
+                string.Empty),
+        };
+
+        var instances = await Runtime(docker).ListAsync(CancellationToken.None);
+
+        var command = string.Join(' ', Assert.Single(docker.Commands));
+        Assert.DoesNotContain("!=", command, StringComparison.Ordinal);
+        Assert.Equal([browserWithRole, legacyBrowser], instances.Select(i => i.SessionId));
+    }
+
+    [Fact]
     public async Task Supervisor_uploads_video_and_uses_playwright_probe()
     {
         var runtime = new FakeRuntime { VideoBytes = [1, 2, 3, 4] };

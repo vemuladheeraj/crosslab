@@ -143,6 +143,7 @@ public sealed partial class DockerBrowserRuntime(
             .. Labels(id),
             "--label", $"crosslab.engine={assignment.Engine.ToLowerInvariant()}",
             "--label", $"crosslab.video={(assignment.RecordVideo ? "true" : "false")}",
+            "--label", "crosslab.role=browser",
             "--cpus", assignment.Cpu.ToString("0.##", CultureInfo.InvariantCulture),
             "--memory", memory,
             "--memory-swap", memory,
@@ -252,14 +253,14 @@ public sealed partial class DockerBrowserRuntime(
     public async Task<IReadOnlyList<RuntimeInstance>> ListAsync(CancellationToken cancellationToken)
     {
         var result = await RequireAsync(
-            ["ps", "--all", "--filter", $"label=crosslab.node={NodeLabel}", "--filter", "label=crosslab.role!=video", "--format", "{{.Label \"crosslab.session\"}}|{{.State}}"],
+            ["ps", "--all", "--filter", $"label=crosslab.node={NodeLabel}", "--format", "{{.Label \"crosslab.session\"}}|{{.State}}|{{.Label \"crosslab.role\"}}"],
             null,
             cancellationToken).ConfigureAwait(false);
 
         return result.Output
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => line.Split('|'))
-            .Where(p => p.Length == 2 && Guid.TryParse(p[0], out _))
+            .Where(p => p.Length >= 2 && Guid.TryParse(p[0], out _) && (p.Length < 3 || p[2] != "video"))
             .Select(p => new RuntimeInstance(Guid.Parse(p[0]), p[1] == "running"))
             .ToList();
     }

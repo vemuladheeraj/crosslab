@@ -25,6 +25,12 @@ public enum SessionMode
     Automated,
 }
 
+public enum SessionEngine
+{
+    Selenium,
+    Playwright,
+}
+
 /// <summary>Whether a runtime container may still exist for the session.</summary>
 public enum CleanupState
 {

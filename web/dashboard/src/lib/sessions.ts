@@ -29,14 +29,16 @@ export function formatDuration(from: string, to: string | null, now: Date = new 
 }
 
 export type Route =
-  | { page: 'overview' | 'environments' | 'sessions' }
+  | { page: 'overview' | 'environments' | 'sessions' | 'runs' }
   | { page: 'new'; environmentId?: string }
   | { page: 'session'; id: string }
+  | { page: 'run'; id: string }
 
 export function parseRoute(hash: string): Route {
   const [page, argument] = hash.replace(/^#\/?/, '').split('/')
   if (page === 'environments') return { page: 'environments' }
   if (page === 'new') return { page: 'new', environmentId: argument }
   if (page === 'sessions') return argument ? { page: 'session', id: argument } : { page: 'sessions' }
+  if (page === 'runs') return argument ? { page: 'run', id: argument } : { page: 'runs' }
   return { page: 'overview' }
 }

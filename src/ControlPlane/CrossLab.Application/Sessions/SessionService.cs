@@ -33,13 +33,15 @@ public sealed class SessionService(
             .Select(e =>
             {
                 var env = e.Value;
-                var compatible = all.Count(n => SessionScheduler.IsCompatible(n, env.Browser, env.Cpu, env.MemoryMb));
+                var engine = ParseEngine(env.Engine);
+                var compatible = all.Count(n => SessionScheduler.IsCompatible(n, env.Browser, engine, env.Cpu, env.MemoryMb));
+                var isSelenium = engine == SessionEngine.Selenium;
                 return new EnvironmentDto(
                     e.Key, env.DisplayName, env.Browser, env.Version, env.Image,
-                    [nameof(SessionMode.Manual), nameof(SessionMode.Automated)],
-                    Vnc: true, WebDriver: true, env.Cpu, env.MemoryMb,
-                    [SessionScheduler.CapabilityFor(env.Browser)],
-                    compatible > 0, compatible);
+                    isSelenium ? [nameof(SessionMode.Manual), nameof(SessionMode.Automated)] : [nameof(SessionMode.Automated)],
+                    Vnc: isSelenium, WebDriver: isSelenium, env.Cpu, env.MemoryMb,
+                    [SessionScheduler.CapabilityFor(env.Browser, engine)],
+                    compatible > 0, compatible, engine.ToString());
             })
             .ToList();
     }
@@ -79,6 +81,16 @@ public sealed class SessionService(
             errors[nameof(request.MemoryMb)] = [$"Memory must be between {MinMemoryMb} and {MaxMemoryMb} MB."];
         }
 
+        if (env is not null && ParseEngine(env.Engine) == SessionEngine.Playwright && mode == SessionMode.Manual)
+        {
+            errors[nameof(request.Mode)] = ["Playwright environments support Automated mode only."];
+        }
+
+        if (request.TestRunId is { } runId && await sessions.FindTestRunAsync(runId, cancellationToken).ConfigureAwait(false) is null)
+        {
+            errors[nameof(request.TestRunId)] = ["Unknown test run."];
+        }
+
         if (errors.Count > 0 || env is null)
         {
             return new CreateSessionResult(null, errors);
@@ -90,12 +102,18 @@ public sealed class SessionService(
             return new CreateSessionResult(null, null, LimitReached: true);
         }
 
+        var engine = ParseEngine(env.Engine);
         var now = clock.GetUtcNow();
         var token = NodeSecrets.Generate();
         var session = BrowserSession.Create(
             request.EnvironmentId!.ToLowerInvariant(), env.Browser, env.Version, env.Image, mode,
             request.Cpu ?? env.Cpu, request.MemoryMb ?? env.MemoryMb, timeout,
-            NodeSecrets.Hash(token), NodeSecrets.Generate(), now);
+            NodeSecrets.Hash(token), NodeSecrets.Generate(), now,
+            engine,
+            recordVideo: request.RecordVideo && engine == SessionEngine.Selenium,
+            testRunId: request.TestRunId,
+            testName: request.TestName,
+            tags: request.Tags);
         sessions.Add(session);
         sessions.RecordState(session, now, "Session requested.");
         session.Enqueue(now);
@@ -103,13 +121,27 @@ public sealed class SessionService(
         sessions.RecordState(session, now.AddMicroseconds(1));
         await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-        // Credentials go in the user-info part so that standard Selenium clients send them as Basic auth.
-        var url = new UriBuilder(new Uri(_options.PublicUrl, ApiRoutes.WebDriver))
+        string webDriverUrl;
+        string? playwrightUrl = null;
+        if (engine == SessionEngine.Playwright)
         {
-            UserName = session.Id.ToString("N"),
-            Password = token,
-        };
-        return new CreateSessionResult(new CreateSessionResponse(session.ToDto(null), token, url.Uri.AbsoluteUri), null);
+            webDriverUrl = string.Empty;
+            var pwUri = new UriBuilder(new Uri(_options.PublicUrl, $"{ApiRoutes.Playwright}/{session.Id:N}"));
+            pwUri.Scheme = pwUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ? "wss" : "ws";
+            playwrightUrl = pwUri.Uri.AbsoluteUri;
+        }
+        else
+        {
+            // Credentials go in the user-info part so that standard Selenium clients send them as Basic auth.
+            var url = new UriBuilder(new Uri(_options.PublicUrl, ApiRoutes.WebDriver))
+            {
+                UserName = session.Id.ToString("N"),
+                Password = token,
+            };
+            webDriverUrl = url.Uri.AbsoluteUri;
+        }
+
+        return new CreateSessionResult(new CreateSessionResponse(session.ToDto(null), token, webDriverUrl, playwrightUrl), null);
     }
 
     public async Task<IReadOnlyList<SessionDto>> ListAsync(CancellationToken cancellationToken)
@@ -118,6 +150,22 @@ public sealed class SessionService(
         var names = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(n => n.Id, n => n.Name);
         return list.Select(s => s.ToDto(s.NodeId is { } id ? names.GetValueOrDefault(id) : null)).ToList();
     }
+
+    public async Task<IReadOnlyList<SessionDto>> ListFilteredAsync(SessionQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        SessionState? state = Enum.TryParse<SessionState>(query.State, ignoreCase: true, out var s) && Enum.IsDefined(s) ? s : null;
+        SessionEngine? engine = Enum.TryParse<SessionEngine>(query.Engine, ignoreCase: true, out var e) && Enum.IsDefined(e) ? e : null;
+        var limit = Math.Clamp(query.Limit <= 0 ? 200 : query.Limit, 1, 500);
+        var list = await sessions.ListFilteredAsync(state, query.Browser, engine, query.TestRunId, limit, cancellationToken).ConfigureAwait(false);
+        var names = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(n => n.Id, n => n.Name);
+        return list.Select(item => item.ToDto(item.NodeId is { } id ? names.GetValueOrDefault(id) : null)).ToList();
+    }
+
+    public static SessionEngine ParseEngine(string? engine) =>
+        Enum.TryParse<SessionEngine>(engine, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : SessionEngine.Selenium;
 
     public async Task<SessionDto?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
@@ -203,6 +251,38 @@ public sealed class SessionService(
                 }
             },
             cancellationToken);
+
+    /// <summary>Marks a Playwright session as running once a client connects over WebSocket.</summary>
+    public Task MarkPlaywrightConnectedAsync(Guid id, CancellationToken cancellationToken) =>
+        UpdateAsync(
+            id,
+            (s, now) =>
+            {
+                if (s is { State: SessionState.Ready, Engine: SessionEngine.Playwright })
+                {
+                    s.MarkRunning(now);
+                    sessions.RecordState(s, now, "Playwright client connected.");
+                }
+            },
+            cancellationToken);
+
+    public async Task<ArtifactDto?> UploadArtifactAsync(
+        Guid sessionId, ArtifactKind kind, ReadOnlyMemory<byte> content, string? fileName, CancellationToken cancellationToken)
+    {
+        if (await sessions.FindAsync(sessionId, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return null;
+        }
+
+        if (await artifacts.AddAsync(sessionId, kind, content, cancellationToken, fileName).ConfigureAwait(false) is not { } artifact)
+        {
+            return null;
+        }
+
+        sessions.AddEvent(SessionEvent.Create(sessionId, kind.ToString(), $"Uploaded {artifact.FileName}.", clock.GetUtcNow()));
+        await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return ArtifactService.ToDto(artifact);
+    }
 
     public async Task<ArtifactDto?> CaptureScreenshotAsync(Guid id, CancellationToken cancellationToken)
     {

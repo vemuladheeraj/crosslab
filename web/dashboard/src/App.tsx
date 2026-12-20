@@ -6,6 +6,8 @@ import { usePolling } from './lib/usePolling'
 import { Environments } from './pages/Environments'
 import { NewSession } from './pages/NewSession'
 import { Overview } from './pages/Overview'
+import { RunDetail } from './pages/RunDetail'
+import { Runs } from './pages/Runs'
 import { SessionDetail } from './pages/SessionDetail'
 import { Sessions } from './pages/Sessions'
 
@@ -13,6 +15,7 @@ const links = [
   { href: '#/', label: 'Overview', pages: ['overview'] },
   { href: '#/environments', label: 'Environments', pages: ['environments'] },
   { href: '#/sessions', label: 'Sessions', pages: ['sessions', 'session', 'new'] },
+  { href: '#/runs', label: 'Runs', pages: ['runs', 'run'] },
 ]
 
 export function App() {
@@ -64,6 +67,8 @@ export function App() {
         {route.page === 'overview' && <Overview />}
         {route.page === 'environments' && <Environments />}
         {route.page === 'sessions' && <Sessions />}
+        {route.page === 'runs' && <Runs />}
+        {route.page === 'run' && <RunDetail key={route.id} id={route.id} />}
         {route.page === 'new' && <NewSession environmentId={route.environmentId} onCreated={onCreated} />}
         {route.page === 'session' && (
           <SessionDetail key={route.id} id={route.id} created={created?.session.id === route.id ? created : undefined} />

@@ -23,7 +23,12 @@ internal static class SessionMapping
         s.ReadyAt,
         s.EndedAt,
         s.Cleanup.ToString(),
-        s.FailureReason);
+        s.FailureReason,
+        s.Engine.ToString(),
+        s.RecordVideo,
+        s.TestRunId,
+        s.TestName,
+        s.Tags);
 
     public static void RecordState(this ISessionRepository sessions, BrowserSession session, DateTimeOffset now, string? detail = null) =>
         sessions.AddEvent(SessionEvent.Create(

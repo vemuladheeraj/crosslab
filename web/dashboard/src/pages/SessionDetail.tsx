@@ -78,13 +78,21 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
 
   const facts: [string, string][] = [
     ['Session', session.id],
+    ['Engine', session.engine],
     ['Mode', session.mode],
     ['Node', session.nodeName ?? 'not assigned'],
     ['Resources', `${session.cpu} CPU · ${formatMemory(session.memoryMb)}`],
     ['Duration', formatDuration(session.createdAt, session.endedAt)],
     ['Expires', isEnded(session.state) ? '—' : new Date(session.expiresAt).toLocaleTimeString()],
     ['Cleanup', session.cleanupState],
+    ['Video', session.recordVideo ? 'Recording enabled' : 'Off'],
   ]
+  if (session.testName) {
+    facts.push(['Test name', session.testName])
+  }
+  if (session.tags.length > 0) {
+    facts.push(['Tags', session.tags.join(', ')])
+  }
 
   return (
     <div className="space-y-4">
@@ -96,14 +104,21 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
           <StatusBadge status={session.state} />
         </div>
         <div className="flex gap-2">
-          <button
-            type="button"
-            className={secondaryButtonClass}
-            disabled={busy || !isLive(session.state)}
-            onClick={() => run(() => api.screenshot(session.id))}
-          >
-            Screenshot
-          </button>
+          {session.testRunId && (
+            <a className={secondaryButtonClass} href={`#/runs/${session.testRunId}`}>
+              View run
+            </a>
+          )}
+          {session.engine === 'Selenium' && (
+            <button
+              type="button"
+              className={secondaryButtonClass}
+              disabled={busy || !isLive(session.state)}
+              onClick={() => run(() => api.screenshot(session.id))}
+            >
+              Screenshot
+            </button>
+          )}
           <button
             type="button"
             className={buttonClass}
@@ -127,7 +142,7 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
         ))}
       </dl>
 
-      {session.mode === 'Automated' && created && !isEnded(session.state) && (
+      {session.engine === 'Selenium' && session.mode === 'Automated' && created && !isEnded(session.state) && (
         <div className={`space-y-2 p-4 text-sm ${cardClass}`}>
           <p className="font-medium">WebDriver URL (shown only now; it contains this session&apos;s access token)</p>
           <code className="block rounded-lg bg-slate-900 p-3 text-xs break-all text-slate-100">{created.webDriverUrl}</code>
@@ -141,13 +156,34 @@ function Header({ session, created }: { session: SessionDto; created?: CreateSes
         </div>
       )}
 
+      {session.engine === 'Playwright' && created?.playwrightUrl && !isEnded(session.state) && (
+        <div className={`space-y-2 p-4 text-sm ${cardClass}`}>
+          <p className="font-medium">Playwright WebSocket endpoint (shown only now; send the access token as Bearer auth or ?token=...)</p>
+          <code className="block rounded-lg bg-slate-900 p-3 text-xs break-all text-slate-100">{created.playwrightUrl}</code>
+          <p className="text-xs text-slate-500">
+            Access token: <code className="font-mono text-slate-700">{created.accessToken}</code>
+          </p>
+          <button
+            type="button"
+            className={secondaryButtonClass}
+            onClick={() => run(() => navigator.clipboard.writeText(created.playwrightUrl ?? ''))}
+          >
+            Copy URL
+          </button>
+        </div>
+      )}
+
       {isPending(session.state) && (
         <div className="animate-pulse rounded-xl bg-slate-200/60 p-8 text-center text-sm text-slate-600">
           Preparing the browser…
         </div>
       )}
-      {isLive(session.state) && session.mode === 'Manual' && <BrowserViewer sessionId={session.id} />}
-      {isLive(session.state) && session.mode === 'Automated' && <WatchToggle sessionId={session.id} />}
+      {isLive(session.state) && session.engine === 'Selenium' && session.mode === 'Manual' && (
+        <BrowserViewer sessionId={session.id} />
+      )}
+      {isLive(session.state) && session.engine === 'Selenium' && session.mode === 'Automated' && (
+        <WatchToggle sessionId={session.id} />
+      )}
     </div>
   )
 }

@@ -8,13 +8,20 @@ public static class SessionScheduler
 {
     public static string CapabilityFor(string browser) => $"browser:{browser}";
 
+    public static string CapabilityFor(string browser, SessionEngine engine) =>
+        engine == SessionEngine.Playwright ? $"playwright:{browser}" : CapabilityFor(browser);
+
     /// <summary>The node could run this browser if it were idle.</summary>
-    public static bool IsCompatible(ExecutionNode node, string browser, double cpu, int memoryMb)
+    public static bool IsCompatible(ExecutionNode node, string browser, double cpu, int memoryMb) =>
+        IsCompatible(node, browser, SessionEngine.Selenium, cpu, memoryMb);
+
+    /// <summary>The node could run this browser and engine if it were idle.</summary>
+    public static bool IsCompatible(ExecutionNode node, string browser, SessionEngine engine, double cpu, int memoryMb)
     {
         ArgumentNullException.ThrowIfNull(node);
         return node.Status == NodeStatus.Online
             && node.GatewayUrl is not null
-            && node.Capabilities.Contains(CapabilityFor(browser))
+            && node.Capabilities.Contains(CapabilityFor(browser, engine))
             && node.CpuCount >= cpu
             && node.MemoryMb >= memoryMb;
     }
@@ -30,7 +37,7 @@ public static class SessionScheduler
         ArgumentNullException.ThrowIfNull(openSessions);
 
         return nodes
-            .Where(n => IsCompatible(n, session.Browser, session.CpuLimit, session.MemoryMb))
+            .Where(n => IsCompatible(n, session.Browser, session.Engine, session.CpuLimit, session.MemoryMb))
             .Select(n =>
             {
                 var held = openSessions.Where(s => s.NodeId == n.Id && s.HoldsNodeResources).ToList();

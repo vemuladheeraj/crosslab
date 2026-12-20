@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { api } from '../api/client'
-import type { CreateSessionResponse, EnvironmentDto, SessionMode } from '../api/types'
+import type { CreateSessionResponse, EnvironmentDto, SessionMode, TestRunDto } from '../api/types'
 import { Empty, ErrorBox, Polled, Section, buttonClass, cardClass } from '../components/ui'
 import { usePolling } from '../lib/usePolling'
 
@@ -10,6 +10,7 @@ type OnCreated = (created: CreateSessionResponse) => void
 
 export function NewSession({ environmentId, onCreated }: { environmentId?: string; onCreated: OnCreated }) {
   const environments = usePolling(api.environments, 5000)
+  const runs = usePolling(api.runs, 10_000)
 
   return (
     <Section title="New session">
@@ -19,7 +20,7 @@ export function NewSession({ environmentId, onCreated }: { environmentId?: strin
           return available.length === 0 ? (
             <Empty title="No browser is available">Start a node agent with access to Docker, then try again.</Empty>
           ) : (
-            <Form environments={available} initial={environmentId} onCreated={onCreated} />
+            <Form environments={available} runs={runs.data ?? []} initial={environmentId} onCreated={onCreated} />
           )
         }}
       </Polled>
@@ -27,27 +28,51 @@ export function NewSession({ environmentId, onCreated }: { environmentId?: strin
   )
 }
 
-function Form({ environments, initial, onCreated }: { environments: EnvironmentDto[]; initial?: string; onCreated: OnCreated }) {
+function Form({
+  environments,
+  runs,
+  initial,
+  onCreated,
+}: {
+  environments: EnvironmentDto[]
+  runs: TestRunDto[]
+  initial?: string
+  onCreated: OnCreated
+}) {
   const [selected, setSelected] = useState(initial)
   const [mode, setMode] = useState<SessionMode>('Manual')
   const [timeout, setTimeoutMinutes] = useState(30)
   const [cpu, setCpu] = useState('')
   const [memory, setMemory] = useState('')
+  const [recordVideo, setRecordVideo] = useState(false)
+  const [testRunId, setTestRunId] = useState('')
+  const [testName, setTestName] = useState('')
+  const [tags, setTags] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const environment = environments.find((e) => e.id === selected) ?? environments[0]!
+  const isPlaywright = environment.engine === 'Playwright'
+  const effectiveMode: SessionMode = isPlaywright ? 'Automated' : mode
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     setBusy(true)
     setError(undefined)
+    const parsedTags = tags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
     api
       .createSession({
         environmentId: environment.id,
-        mode,
+        mode: effectiveMode,
         timeoutMinutes: timeout,
         cpu: cpu ? Number(cpu) : undefined,
         memoryMb: memory ? Number(memory) : undefined,
+        recordVideo: !isPlaywright && recordVideo,
+        testRunId: testRunId || undefined,
+        testName: testName.trim() || undefined,
+        tags: parsedTags.length > 0 ? parsedTags : undefined,
       })
       .then(onCreated)
       .catch((e: Error) => {
@@ -64,17 +89,69 @@ function Form({ environments, initial, onCreated }: { environments: EnvironmentD
         <select className={fieldClass} value={environment.id} onChange={(e) => setSelected(e.target.value)}>
           {environments.map((e) => (
             <option key={e.id} value={e.id}>
-              {e.displayName} — version {e.browserVersion}
+              {e.displayName} ({e.engine}) — version {e.browserVersion}
             </option>
           ))}
         </select>
       </label>
       <label className="block text-sm font-medium">
         Mode
-        <select className={fieldClass} value={mode} onChange={(e) => setMode(e.target.value as SessionMode)}>
-          <option value="Manual">Manual — use the browser here</option>
-          <option value="Automated">Automated — connect a Selenium test</option>
+        <select
+          className={fieldClass}
+          value={effectiveMode}
+          disabled={isPlaywright}
+          onChange={(e) => setMode(e.target.value as SessionMode)}
+        >
+          {!isPlaywright && <option value="Manual">Manual — use the browser here</option>}
+          <option value="Automated">
+            {isPlaywright ? 'Automated — connect a Playwright client' : 'Automated — connect a Selenium test'}
+          </option>
         </select>
+      </label>
+      {!isPlaywright && (
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={recordVideo}
+            onChange={(e) => setRecordVideo(e.target.checked)}
+            className="size-4 rounded border-slate-300"
+          />
+          Record session video (MP4)
+        </label>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block text-sm font-medium">
+          Test name (optional)
+          <input
+            className={fieldClass}
+            type="text"
+            maxLength={256}
+            placeholder="Checkout flow"
+            value={testName}
+            onChange={(e) => setTestName(e.target.value)}
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          Test run (optional)
+          <select className={fieldClass} value={testRunId} onChange={(e) => setTestRunId(e.target.value)}>
+            <option value="">None</option>
+            {runs.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name} ({r.status})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="block text-sm font-medium">
+        Tags (optional, comma-separated)
+        <input
+          className={fieldClass}
+          type="text"
+          placeholder="smoke, checkout"
+          value={tags}
+          onChange={(e) => setTags(e.target.value)}
+        />
       </label>
       <label className="block text-sm font-medium">
         Timeout (minutes)

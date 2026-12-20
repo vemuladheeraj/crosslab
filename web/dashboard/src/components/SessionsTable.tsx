@@ -32,6 +32,7 @@ export function SessionsTable({ sessions }: { sessions: SessionDto[] }) {
           <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-4 py-3">Browser</th>
+              <th className="px-4 py-3">Engine</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Mode</th>
               <th className="px-4 py-3">Node</th>
@@ -45,10 +46,15 @@ export function SessionsTable({ sessions }: { sessions: SessionDto[] }) {
               <tr key={s.id} className="hover:bg-slate-50">
                 <td className="px-4 py-3">
                   <a className="font-medium text-sky-700 hover:underline" href={`#/sessions/${s.id}`}>
+                    {s.testName ? `${s.testName} · ` : ''}
                     {s.browser} {s.browserVersion}
                   </a>
-                  <div className="font-mono text-xs text-slate-400">{s.id.slice(0, 8)}</div>
+                  <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
+                    <span>{s.id.slice(0, 8)}</span>
+                    {s.recordVideo && <span className="rounded bg-slate-100 px-1 font-sans text-[10px] text-slate-600">video</span>}
+                  </div>
                 </td>
+                <td className="px-4 py-3 text-slate-700">{s.engine}</td>
                 <td className="px-4 py-3">
                   <StatusBadge status={s.state} />
                 </td>

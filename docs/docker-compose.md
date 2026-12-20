@@ -25,6 +25,6 @@ The `node-agent` service mounts `/var/run/docker.sock` and runs as root so that 
 | Name | Holds |
 |---|---|
 | `postgres-data` | Database |
-| `artifacts` | Screenshots and logs (`Artifacts__Directory`) |
+| `artifacts` | Screenshots, logs, videos and traces (`Artifacts__Directory`) |
 | `agent-state` | Node id and secret |
 | `crosslab-net-<session>` | One network per session, created and removed by the agent |

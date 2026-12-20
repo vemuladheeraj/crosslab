@@ -13,16 +13,26 @@ Last verified 2026-12-13 on Windows 11 with Docker Desktop (Linux containers, en
 - API restart, agent restart, lost agent and lost control plane
 - Containerised Linux node agent
 
-## Implemented but not tested
+## Implemented but not yet E2E-tested with real containers
 
+- Microsoft Edge (`selenium/standalone-edge:4.55.0-20261212`) sessions
+- Playwright remote server containers (`mcr.microsoft.com/playwright:v1.66.0-noble`) and `/pw/{sessionId}` WebSocket gateway
+- Session video recording sidecar (`selenium/video:ffmpeg-9.0.3-20261212`) and binary artifact upload
 - Node agent running natively on Windows (`PublishedPort` connectivity) or as a Windows Service
 - A node on a separate machine
-- Artifact retention over real time
 - The Linux-node `docker run` instructions
+
+## Implemented and unit/integration tested (Phase 2 gaps & Phase 3)
+
+- Final screenshot, browser log, and metadata capture when a live session times out
+- Node draining (`POST /api/v1/nodes/{id}/drain` and `/undrain`) and dashboard Drain/Resume button
+- Artifact retention (`ArtifactService.ApplyRetentionAsync`) and `LocalArtifactStore`
+- Test run history (`POST/GET /api/v1/runs`, `/runs/{id}/complete`), session tagging/filtering, and dashboard Runs pages
+- Client and node binary artifact uploads (`Video`, `PlaywrightTrace`)
 
 ## Planned
 
-Edge, Playwright, video, Android and Appium, user authentication, TLS between control plane and nodes, egress filtering for natively run agents, S3-compatible artifact storage, node draining.
+Android and Appium, user authentication, TLS between control plane and nodes, egress filtering for natively run agents.
 
 ## Known limitations
 
@@ -30,5 +40,4 @@ Edge, Playwright, video, Android and Appium, user authentication, TLS between co
 - Browser containers of a natively run agent have unrestricted network access (see [SECURITY.md](../SECURITY.md)).
 - One API instance only (scheduling and viewer tickets are in-process).
 - A queued session waits at most 2 minutes by default.
-- A session that times out keeps its history and container log, but no final screenshot.
 - Docker's default address pools limit how many session networks can exist at once (about 30).

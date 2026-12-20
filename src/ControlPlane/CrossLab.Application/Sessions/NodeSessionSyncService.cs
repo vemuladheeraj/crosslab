@@ -60,11 +60,50 @@ public sealed class NodeSessionSyncService(
                 session.CpuLimit,
                 session.MemoryMb,
                 session.ExpiresAt,
-                remove ? null : session.RuntimeSecret));
+                remove ? null : session.RuntimeSecret,
+                session.Engine.ToString(),
+                session.RecordVideo));
         }
 
         await SaveAsync(cancellationToken).ConfigureAwait(false);
         return new SyncResult(HeartbeatOutcome.Accepted, new NodeSyncResponse(assignments, options.Value.SyncIntervalSeconds));
+    }
+
+    public async Task<(HeartbeatOutcome Outcome, ArtifactDto? Artifact)> UploadArtifactAsync(
+        Guid nodeId,
+        string? secret,
+        Guid sessionId,
+        ArtifactKind kind,
+        ReadOnlyMemory<byte> content,
+        string? fileName,
+        CancellationToken cancellationToken)
+    {
+        var node = await nodes.FindByIdAsync(nodeId, cancellationToken).ConfigureAwait(false);
+        if (node is null)
+        {
+            return (HeartbeatOutcome.UnknownNode, null);
+        }
+
+        if (!NodeSecrets.Verify(secret ?? string.Empty, node.SecretHash))
+        {
+            return (HeartbeatOutcome.InvalidSecret, null);
+        }
+
+        var session = await sessions.FindAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is null || session.NodeId != nodeId)
+        {
+            return (HeartbeatOutcome.UnknownNode, null);
+        }
+
+        var artifact = await artifacts.AddAsync(sessionId, kind, content, cancellationToken, fileName).ConfigureAwait(false);
+        if (artifact is null)
+        {
+            return (HeartbeatOutcome.Accepted, null);
+        }
+
+        sessions.AddEvent(SessionEvent.Create(sessionId, kind.ToString(), $"Node '{node.Name}' uploaded {artifact.FileName}.", clock.GetUtcNow()));
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+        return (HeartbeatOutcome.Accepted, ArtifactService.ToDto(artifact));
     }
 
     private async Task ApplyAsync(Guid nodeId, SessionReport report, CancellationToken cancellationToken)

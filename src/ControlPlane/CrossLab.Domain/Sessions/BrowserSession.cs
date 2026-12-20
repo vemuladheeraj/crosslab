@@ -4,6 +4,7 @@ namespace CrossLab.Domain.Sessions;
 public sealed class BrowserSession
 {
     public const int MaxFailureLength = 1024;
+    public const int MaxTestNameLength = 256;
 
     private static readonly Dictionary<SessionState, SessionState[]> Transitions = new()
     {
@@ -38,6 +39,16 @@ public sealed class BrowserSession
     public string Image { get; private set; }
 
     public SessionMode Mode { get; private set; }
+
+    public SessionEngine Engine { get; private set; }
+
+    public bool RecordVideo { get; private set; }
+
+    public Guid? TestRunId { get; private set; }
+
+    public string? TestName { get; private set; }
+
+    public List<string> Tags { get; private set; } = [];
 
     public SessionState State { get; private set; }
 
@@ -92,7 +103,12 @@ public sealed class BrowserSession
         int timeoutMinutes,
         string accessTokenHash,
         string runtimeSecret,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        SessionEngine engine = SessionEngine.Selenium,
+        bool recordVideo = false,
+        Guid? testRunId = null,
+        string? testName = null,
+        IEnumerable<string>? tags = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(environmentId);
         ArgumentException.ThrowIfNullOrWhiteSpace(image);
@@ -101,6 +117,12 @@ public sealed class BrowserSession
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cpuLimit);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(memoryMb);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutMinutes);
+
+        var trimmedTestName = string.IsNullOrWhiteSpace(testName) ? null : testName.Trim();
+        if (trimmedTestName is { Length: > MaxTestNameLength })
+        {
+            trimmedTestName = trimmedTestName[..MaxTestNameLength];
+        }
 
         return new BrowserSession
         {
@@ -111,6 +133,11 @@ public sealed class BrowserSession
             BrowserVersion = browserVersion,
             Image = image,
             Mode = mode,
+            Engine = engine,
+            RecordVideo = recordVideo,
+            TestRunId = testRunId,
+            TestName = trimmedTestName,
+            Tags = TestRun.NormalizeTags(tags),
             State = SessionState.Requested,
             CpuLimit = cpuLimit,
             MemoryMb = memoryMb,

@@ -69,4 +69,19 @@ public sealed class ControlPlaneClient(HttpClient http)
         return await response.Content.ReadFromJsonAsync<NodeSyncResponse>(ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Empty sync response from control plane.");
     }
+
+    public async Task UploadArtifactAsync(
+        Guid nodeId, string nodeSecret, Guid sessionId, string kind, byte[] content, string fileName, CancellationToken ct)
+    {
+        var route = $"{ApiRoutes.NodeSessionArtifacts(nodeId, sessionId)}?kind={Uri.EscapeDataString(kind)}&fileName={Uri.EscapeDataString(fileName)}";
+        using var message = new HttpRequestMessage(HttpMethod.Post, route)
+        {
+            Content = new ByteArrayContent(content),
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", nodeSecret);
+        message.Headers.Add(CrossLabHeaders.ArtifactKind, kind);
+
+        using var response = await http.SendAsync(message, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
 }

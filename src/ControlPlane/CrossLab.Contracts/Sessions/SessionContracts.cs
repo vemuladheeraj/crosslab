@@ -14,19 +14,29 @@ public sealed record EnvironmentDto(
     int MemoryMb,
     IReadOnlyList<string> RequiredCapabilities,
     bool Available,
-    int CompatibleNodes);
+    int CompatibleNodes,
+    string Engine = "Selenium");
 
 public sealed record CreateSessionRequest(
     string EnvironmentId,
     string Mode,
     int? TimeoutMinutes = null,
     double? Cpu = null,
-    int? MemoryMb = null);
+    int? MemoryMb = null,
+    bool RecordVideo = false,
+    Guid? TestRunId = null,
+    string? TestName = null,
+    IReadOnlyList<string>? Tags = null);
 
 /// <summary>
-/// Returned once on creation. <see cref="AccessToken"/> and <see cref="WebDriverUrl"/> are never shown again.
+/// Returned once on creation. <see cref="AccessToken"/>, <see cref="WebDriverUrl"/> and
+/// <see cref="PlaywrightUrl"/> are never shown again.
 /// </summary>
-public sealed record CreateSessionResponse(SessionDto Session, string AccessToken, string WebDriverUrl);
+public sealed record CreateSessionResponse(
+    SessionDto Session,
+    string AccessToken,
+    string WebDriverUrl,
+    string? PlaywrightUrl = null);
 
 public sealed record SessionDto(
     Guid Id,
@@ -44,7 +54,12 @@ public sealed record SessionDto(
     DateTimeOffset? ReadyAt,
     DateTimeOffset? EndedAt,
     string CleanupState,
-    string? FailureReason);
+    string? FailureReason,
+    string Engine = "Selenium",
+    bool RecordVideo = false,
+    Guid? TestRunId = null,
+    string? TestName = null,
+    IReadOnlyList<string>? Tags = null);
 
 /// <summary>How to watch a running session. The ticket expires after a few minutes.</summary>
 public sealed record SessionConnectionDto(string ViewerPath, string ViewerPassword, DateTimeOffset ExpiresAt);
@@ -59,3 +74,41 @@ public sealed record ArtifactDto(
     long SizeBytes,
     string Sha256,
     DateTimeOffset CreatedAt);
+
+public sealed record SessionQuery(
+    string? State = null,
+    string? Browser = null,
+    string? Engine = null,
+    Guid? TestRunId = null,
+    int Limit = 200);
+
+public sealed record CreateTestRunRequest(
+    string Name,
+    string? Branch = null,
+    string? CommitSha = null,
+    string? ExternalId = null,
+    IReadOnlyList<string>? Tags = null);
+
+public sealed record CompleteTestRunRequest(
+    string? Status = null,
+    string? Summary = null);
+
+public sealed record TestRunDto(
+    Guid Id,
+    string Name,
+    string? Branch,
+    string? CommitSha,
+    string? ExternalId,
+    IReadOnlyList<string> Tags,
+    string Status,
+    string? Summary,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt,
+    int TotalSessions,
+    int CompletedSessions,
+    int FailedSessions,
+    int ActiveSessions);
+
+public sealed record TestRunDetailDto(
+    TestRunDto Run,
+    IReadOnlyList<SessionDto> Sessions);

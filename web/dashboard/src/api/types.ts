@@ -47,6 +47,8 @@ export type SessionState =
 
 export type SessionMode = 'Manual' | 'Automated'
 
+export type SessionEngine = 'Selenium' | 'Playwright'
+
 export interface EnvironmentDto {
   id: string
   displayName: string
@@ -61,6 +63,7 @@ export interface EnvironmentDto {
   requiredCapabilities: string[]
   available: boolean
   compatibleNodes: number
+  engine: SessionEngine
 }
 
 export interface CreateSessionRequest {
@@ -69,6 +72,10 @@ export interface CreateSessionRequest {
   timeoutMinutes?: number
   cpu?: number
   memoryMb?: number
+  recordVideo?: boolean
+  testRunId?: string
+  testName?: string
+  tags?: string[]
 }
 
 export interface SessionDto {
@@ -88,12 +95,18 @@ export interface SessionDto {
   endedAt: string | null
   cleanupState: 'NotRequired' | 'Pending' | 'Done'
   failureReason: string | null
+  engine: SessionEngine
+  recordVideo: boolean
+  testRunId: string | null
+  testName: string | null
+  tags: string[]
 }
 
 export interface CreateSessionResponse {
   session: SessionDto
   accessToken: string
   webDriverUrl: string
+  playwrightUrl: string | null
 }
 
 export interface SessionConnectionDto {
@@ -110,10 +123,47 @@ export interface SessionEventDto {
 
 export interface ArtifactDto {
   id: string
-  kind: 'Screenshot' | 'BrowserLog' | 'ContainerLog' | 'Metadata'
+  kind: 'Screenshot' | 'BrowserLog' | 'ContainerLog' | 'Metadata' | 'Video' | 'PlaywrightTrace'
   fileName: string
   contentType: string
   sizeBytes: number
   sha256: string
   createdAt: string
+}
+
+export type TestRunStatus = 'Running' | 'Completed' | 'Failed' | 'Aborted'
+
+export interface CreateTestRunRequest {
+  name: string
+  branch?: string
+  commitSha?: string
+  externalId?: string
+  tags?: string[]
+}
+
+export interface CompleteTestRunRequest {
+  status?: Exclude<TestRunStatus, 'Running'>
+  summary?: string
+}
+
+export interface TestRunDto {
+  id: string
+  name: string
+  branch: string | null
+  commitSha: string | null
+  externalId: string | null
+  tags: string[]
+  status: TestRunStatus
+  summary: string | null
+  startedAt: string
+  endedAt: string | null
+  totalSessions: number
+  completedSessions: number
+  failedSessions: number
+  activeSessions: number
+}
+
+export interface TestRunDetailDto {
+  run: TestRunDto
+  sessions: SessionDto[]
 }

@@ -1,7 +1,9 @@
 import type {
   ArtifactDto,
+  CompleteTestRunRequest,
   CreateSessionRequest,
   CreateSessionResponse,
+  CreateTestRunRequest,
   EnvironmentDto,
   HealthReport,
   NodeDto,
@@ -9,6 +11,8 @@ import type {
   SessionDto,
   SessionEventDto,
   SystemInfoDto,
+  TestRunDetailDto,
+  TestRunDto,
 } from './types'
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -39,13 +43,36 @@ async function postJson<T>(path: string, body?: unknown): Promise<T> {
 }
 
 const sessionPath = (id: string) => `/api/v1/sessions/${encodeURIComponent(id)}`
+const nodePath = (id: string) => `/api/v1/nodes/${encodeURIComponent(id)}`
+const runPath = (id: string) => `/api/v1/runs/${encodeURIComponent(id)}`
+
+export interface SessionFilters {
+  state?: string
+  browser?: string
+  engine?: string
+  testRunId?: string
+}
+
+function buildQuery(filters?: SessionFilters): string {
+  if (!filters) return ''
+  const params = new URLSearchParams()
+  if (filters.state) params.set('state', filters.state)
+  if (filters.browser) params.set('browser', filters.browser)
+  if (filters.engine) params.set('engine', filters.engine)
+  if (filters.testRunId) params.set('testRunId', filters.testRunId)
+  const q = params.toString()
+  return q ? `?${q}` : ''
+}
 
 export const api = {
   systemInfo: (signal?: AbortSignal) => getJson<SystemInfoDto>('/api/v1/system/info', signal),
   readiness: (signal?: AbortSignal) => getJson<HealthReport>('/health/ready', signal),
   nodes: (signal?: AbortSignal) => getJson<NodeDto[]>('/api/v1/nodes', signal),
+  drainNode: (id: string) => postJson<NodeDto>(`${nodePath(id)}/drain`),
+  undrainNode: (id: string) => postJson<NodeDto>(`${nodePath(id)}/undrain`),
   environments: (signal?: AbortSignal) => getJson<EnvironmentDto[]>('/api/v1/environments', signal),
-  sessions: (signal?: AbortSignal) => getJson<SessionDto[]>('/api/v1/sessions', signal),
+  sessions: (signal?: AbortSignal, filters?: SessionFilters) =>
+    getJson<SessionDto[]>(`/api/v1/sessions${buildQuery(filters)}`, signal),
   session: (id: string, signal?: AbortSignal) => getJson<SessionDto>(sessionPath(id), signal),
   sessionEvents: (id: string, signal?: AbortSignal) => getJson<SessionEventDto[]>(`${sessionPath(id)}/events`, signal),
   artifacts: (id: string, signal?: AbortSignal) => getJson<ArtifactDto[]>(`${sessionPath(id)}/artifacts`, signal),
@@ -53,6 +80,11 @@ export const api = {
   createSession: (request: CreateSessionRequest) => postJson<CreateSessionResponse>('/api/v1/sessions', request),
   stopSession: (id: string) => postJson<SessionDto>(`${sessionPath(id)}/stop`),
   screenshot: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/screenshots`),
+  runs: (signal?: AbortSignal) => getJson<TestRunDto[]>('/api/v1/runs', signal),
+  run: (id: string, signal?: AbortSignal) => getJson<TestRunDetailDto>(runPath(id), signal),
+  createRun: (request: CreateTestRunRequest) => postJson<TestRunDto>('/api/v1/runs', request),
+  completeRun: (id: string, request?: CompleteTestRunRequest) =>
+    postJson<TestRunDto>(`${runPath(id)}/complete`, request),
   artifactUrl: (sessionId: string, artifactId: string) =>
     `${sessionPath(sessionId)}/artifacts/${encodeURIComponent(artifactId)}`,
 }

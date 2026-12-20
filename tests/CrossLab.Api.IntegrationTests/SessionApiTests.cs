@@ -196,6 +196,103 @@ public sealed class SessionApiTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Node_drain_and_undrain_control_availability()
+    {
+        var node = await RegisterNodeAsync();
+        Assert.True((await _client.GetFromJsonAsync<List<EnvironmentDto>>(ApiRoutes.Environments))!.Single(e => e.Id == "chrome").Available);
+
+        using var drained = await _client.PostAsync(new Uri($"{ApiRoutes.Nodes}/{node.NodeId}/drain", UriKind.Relative), null);
+        Assert.Equal(HttpStatusCode.OK, drained.StatusCode);
+        Assert.Equal("Draining", (await drained.Content.ReadFromJsonAsync<NodeDto>())!.Status);
+        Assert.False((await _client.GetFromJsonAsync<List<EnvironmentDto>>(ApiRoutes.Environments))!.Single(e => e.Id == "chrome").Available);
+
+        using var resumed = await _client.PostAsync(new Uri($"{ApiRoutes.Nodes}/{node.NodeId}/undrain", UriKind.Relative), null);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal("Online", (await resumed.Content.ReadFromJsonAsync<NodeDto>())!.Status);
+        Assert.True((await _client.GetFromJsonAsync<List<EnvironmentDto>>(ApiRoutes.Environments))!.Single(e => e.Id == "chrome").Available);
+    }
+
+    [Fact]
+    public async Task Playwright_sessions_reject_manual_mode_and_return_ws_endpoint()
+    {
+        using var bad = await _client.PostAsJsonAsync(ApiRoutes.Sessions, new CreateSessionRequest("playwright-chromium", "Manual"));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+
+        using var ok = await _client.PostAsJsonAsync(
+            ApiRoutes.Sessions, new CreateSessionRequest("playwright-chromium", "Automated", TestName: "PW smoke"));
+        Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
+        var created = (await ok.Content.ReadFromJsonAsync<CreateSessionResponse>())!;
+        Assert.Equal("Playwright", created.Session.Engine);
+        Assert.NotNull(created.PlaywrightUrl);
+        Assert.StartsWith("ws://", created.PlaywrightUrl, StringComparison.Ordinal);
+
+        using var unauthorized = await _client.GetAsync(new Uri($"{ApiRoutes.Playwright}/{created.Session.Id:N}?token=wrong", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+    }
+
+    [Fact]
+    public async Task Test_runs_group_and_filter_sessions_and_complete_with_summary()
+    {
+        using var runRes = await _client.PostAsJsonAsync(
+            ApiRoutes.Runs, new CreateTestRunRequest("Nightly suite", "main", "abc1234", Tags: ["ci", "nightly"]));
+        Assert.Equal(HttpStatusCode.Created, runRes.StatusCode);
+        var run = (await runRes.Content.ReadFromJsonAsync<TestRunDto>())!;
+
+        using var s1Res = await _client.PostAsJsonAsync(
+            ApiRoutes.Sessions, new CreateSessionRequest("chrome", "Automated", RecordVideo: true, TestRunId: run.Id, TestName: "Login"));
+        Assert.Equal(HttpStatusCode.Created, s1Res.StatusCode);
+        var s1 = (await s1Res.Content.ReadFromJsonAsync<CreateSessionResponse>())!;
+        Assert.True(s1.Session.RecordVideo);
+        Assert.Equal(run.Id, s1.Session.TestRunId);
+
+        await CreateAsync();
+
+        var filtered = await _client.GetFromJsonAsync<List<SessionDto>>($"{ApiRoutes.Sessions}?testRunId={run.Id}");
+        Assert.Single(filtered!, s => s.Id == s1.Session.Id);
+
+        var detail = await _client.GetFromJsonAsync<TestRunDetailDto>($"{ApiRoutes.Runs}/{run.Id}");
+        Assert.Equal(1, detail!.Run.TotalSessions);
+        Assert.Single(detail.Sessions);
+
+        using var doneRes = await _client.PostAsJsonAsync(
+            $"{ApiRoutes.Runs}/{run.Id}/complete", new CompleteTestRunRequest("Completed", "All green"));
+        Assert.Equal(HttpStatusCode.OK, doneRes.StatusCode);
+        var done = (await doneRes.Content.ReadFromJsonAsync<TestRunDto>())!;
+        Assert.Equal("Completed", done.Status);
+        Assert.Equal("All green", done.Summary);
+    }
+
+    [Fact]
+    public async Task Node_and_client_can_upload_binary_artifacts()
+    {
+        var node = await RegisterNodeAsync();
+        var created = await CreateAsync();
+        await TickAsync();
+        await SyncAsync(node);
+
+        using var nodeUpload = new HttpRequestMessage(
+            HttpMethod.Post, $"{ApiRoutes.NodeSessionArtifacts(node.NodeId, created.Session.Id)}?kind=Video&fileName=session.mp4")
+        {
+            Content = new ByteArrayContent([0, 0, 0, 24, 102, 116, 121, 112]),
+        };
+        nodeUpload.Headers.Authorization = new AuthenticationHeaderValue("Bearer", node.NodeSecret);
+        using var nodeRes = await _client.SendAsync(nodeUpload);
+        Assert.Equal(HttpStatusCode.OK, nodeRes.StatusCode);
+
+        using var traceUpload = new HttpRequestMessage(
+            HttpMethod.Post, $"{ApiRoutes.Sessions}/{created.Session.Id}/artifacts?kind=PlaywrightTrace&fileName=trace.zip")
+        {
+            Content = new ByteArrayContent([0x50, 0x4B, 0x03, 0x04]),
+        };
+        using var traceRes = await _client.SendAsync(traceUpload);
+        Assert.Equal(HttpStatusCode.OK, traceRes.StatusCode);
+
+        var artifacts = await _client.GetFromJsonAsync<List<ArtifactDto>>($"{ApiRoutes.Sessions}/{created.Session.Id}/artifacts");
+        Assert.Contains(artifacts!, a => a.Kind == "Video" && a.FileName == "session.mp4");
+        Assert.Contains(artifacts!, a => a.Kind == "PlaywrightTrace" && a.FileName == "trace.zip");
+    }
+
     private async Task<RegisterNodeResponse> RegisterNodeAsync(string name = "fake-node", string capability = "browser:chrome")
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, ApiRoutes.RegisterNode)

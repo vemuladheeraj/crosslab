@@ -25,6 +25,11 @@ internal sealed partial class SessionSyncWorker(
             return;
         }
 
+        supervisor.ArtifactUploader = (sessionId, kind, content, fileName, ct) =>
+            identity.Current is { } current
+                ? controlPlane.UploadArtifactAsync(current.NodeId, current.NodeSecret, sessionId, kind, content, fileName, ct)
+                : Task.CompletedTask;
+
         var interval = TimeSpan.FromSeconds(2);
         var lastContact = clock.GetUtcNow();
         var leaseExpired = false;

@@ -9,8 +9,27 @@ public interface ISessionRepository
     /// <summary>Newest first.</summary>
     Task<IReadOnlyList<BrowserSession>> ListAsync(int limit, CancellationToken cancellationToken);
 
+    /// <summary>Newest first, filtered by optional criteria.</summary>
+    Task<IReadOnlyList<BrowserSession>> ListFilteredAsync(
+        SessionState? state,
+        string? browser,
+        SessionEngine? engine,
+        Guid? testRunId,
+        int limit,
+        CancellationToken cancellationToken);
+
     /// <summary>Sessions that are not finished, or whose container removal is not yet confirmed.</summary>
     Task<IReadOnlyList<BrowserSession>> ListOpenAsync(CancellationToken cancellationToken);
+
+    void AddTestRun(TestRun run);
+
+    Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<BrowserSession>> ListSessionsForRunsAsync(IReadOnlyCollection<Guid> testRunIds, CancellationToken cancellationToken);
 
     void Add(BrowserSession session);
 

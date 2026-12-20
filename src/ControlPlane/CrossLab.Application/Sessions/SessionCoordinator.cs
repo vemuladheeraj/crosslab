@@ -56,7 +56,12 @@ public sealed class SessionCoordinator(
 
         if (expirable && now >= session.ExpiresAt)
         {
-            session.TimeOut(now);
+            if (session.State is SessionState.Ready or SessionState.Running && node?.Status == NodeStatus.Online)
+            {
+                await CollectLiveEvidenceAsync(session, node, cancellationToken).ConfigureAwait(false);
+            }
+
+            session.TimeOut(clock.GetUtcNow());
         }
         else if (session.NodeId is not null && (node is null || node.Status == NodeStatus.Offline))
         {

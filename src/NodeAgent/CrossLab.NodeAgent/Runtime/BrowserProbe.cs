@@ -13,6 +13,10 @@ public interface IBrowserProbe
     /// <summary>Waits until the WebDriver server in the container accepts sessions.</summary>
     Task WaitUntilReadyAsync(RuntimeEndpoints endpoints, string runtimeSecret, CancellationToken cancellationToken);
 
+    /// <summary>Waits until the Playwright server port responds to HTTP.</summary>
+    Task WaitUntilPlaywrightReadyAsync(RuntimeEndpoints endpoints, CancellationToken cancellationToken) =>
+        WaitUntilReadyAsync(endpoints, string.Empty, cancellationToken);
+
     /// <summary>Opens a browser window for manual testing, reusing one that already exists.</summary>
     Task<string> OpenBrowserAsync(RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken);
 }
@@ -22,6 +26,38 @@ public sealed class BrowserProbe(HttpClient http, IOptions<RuntimeOptions> optio
     public static AuthenticationHeaderValue RouterAuthorization(string runtimeSecret) => new(
         "Basic",
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{SessionSecrets.RouterUser}:{SessionSecrets.RouterPassword(runtimeSecret)}")));
+
+    public async Task WaitUntilPlaywrightReadyAsync(RuntimeEndpoints endpoints, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        var target = endpoints.Playwright ?? endpoints.WebDriver;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(options.Value.ReadinessTimeoutSeconds));
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    using var response = await http.GetAsync(target, timeout.Token).ConfigureAwait(false);
+                    if ((int)response.StatusCode is >= 200 and < 500)
+                    {
+                        return;
+                    }
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException)
+                {
+                    // Still starting up.
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(500), timeout.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("The Playwright server did not become ready in time.");
+        }
+    }
 
     public async Task WaitUntilReadyAsync(RuntimeEndpoints endpoints, string runtimeSecret, CancellationToken cancellationToken)
     {
@@ -58,11 +94,19 @@ public sealed class BrowserProbe(HttpClient http, IOptions<RuntimeOptions> optio
             return existing;
         }
 
-        var alwaysMatch = new JsonObject { ["browserName"] = browser };
+        var driverBrowser = string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase)
+            ? "MicrosoftEdge"
+            : browser;
+        var alwaysMatch = new JsonObject { ["browserName"] = driverBrowser };
         if (browser == "chrome")
         {
             alwaysMatch["goog:loggingPrefs"] = new JsonObject { ["browser"] = "ALL" };
             alwaysMatch["goog:chromeOptions"] = new JsonObject { ["args"] = new JsonArray("--start-maximized") };
+        }
+        else if (string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase))
+        {
+            alwaysMatch["goog:loggingPrefs"] = new JsonObject { ["browser"] = "ALL" };
+            alwaysMatch["ms:edgeOptions"] = new JsonObject { ["args"] = new JsonArray("--start-maximized") };
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(endpoints.WebDriver, "session"))

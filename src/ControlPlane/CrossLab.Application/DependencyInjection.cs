@@ -20,8 +20,9 @@ public static class DependencyInjection
             .Validate(
                 o => o.Environments.Values.All(e => e.Browser.Length > 0
                     && e.Image.Contains(':', StringComparison.Ordinal)
-                    && !e.Image.EndsWith(":latest", StringComparison.Ordinal)),
-                "Every environment needs a browser name and a pinned image tag (not 'latest').")
+                    && !e.Image.EndsWith(":latest", StringComparison.Ordinal)
+                    && Enum.TryParse<Domain.Sessions.SessionEngine>(e.Engine, ignoreCase: true, out _)),
+                "Every environment needs a browser name, a valid engine (Selenium or Playwright), and a pinned image tag (not 'latest').")
             .ValidateOnStart();
         services.AddOptions<ArtifactOptions>()
             .Bind(configuration.GetSection(ArtifactOptions.SectionName))
@@ -31,6 +32,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<ArtifactService>();
         services.AddScoped<SessionService>();
+        services.AddScoped<TestRunService>();
         services.AddScoped<SessionCoordinator>();
         services.AddScoped<NodeSessionSyncService>();
         services.AddScoped<NodeService>();

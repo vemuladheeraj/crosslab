@@ -22,11 +22,17 @@ public sealed class RuntimeOptions
     [Required(AllowEmptyStrings = false)]
     public string DockerCommand { get; set; } = "docker";
 
-    /// <summary>Browsers this node offers when Docker can run Linux containers.</summary>
+    /// <summary>Browsers this node offers when Docker can run Linux containers (Selenium).</summary>
     public List<string> Browsers { get; } = [];
+
+    /// <summary>Playwright browsers this node offers when Docker can run Linux containers.</summary>
+    public List<string> PlaywrightBrowsers { get; } = [];
 
     /// <summary>Only images starting with one of these are ever run.</summary>
     public List<string> AllowedImagePrefixes { get; } = [];
+
+    /// <summary>Optional pinned ffmpeg video recorder sidecar image (e.g. selenium/video:ffmpeg-9.0.3-20261212).</summary>
+    public string? VideoImage { get; set; }
 
     public ContainerConnectivity Connectivity { get; set; } = ContainerConnectivity.PublishedPort;
 

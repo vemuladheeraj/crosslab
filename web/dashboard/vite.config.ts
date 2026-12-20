@@ -11,8 +11,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // ws: the live browser viewer is a WebSocket under /api.
+      // ws: the live browser viewer is a WebSocket under /api, and Playwright runs under /pw.
       '/api': { target: apiTarget, ws: true },
+      '/pw': { target: apiTarget, ws: true },
       '/wd': apiTarget,
       '/health': apiTarget,
     },

@@ -43,6 +43,8 @@ public sealed record SessionAssignment(
     double Cpu,
     int MemoryMb,
     DateTimeOffset ExpiresAt,
-    string? RuntimeSecret);
+    string? RuntimeSecret,
+    string Engine = "Selenium",
+    bool RecordVideo = false);
 
 public sealed record NodeSyncResponse(IReadOnlyList<SessionAssignment> Sessions, int SyncIntervalSeconds);

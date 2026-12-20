@@ -180,4 +180,17 @@ public class BrowserSessionTests
 
         Assert.Null(SessionScheduler.SelectNode(InState(SessionState.Queued), [node], [held]));
     }
+
+    [Fact]
+    public void Scheduler_matches_playwright_capability_separately_from_selenium()
+    {
+        var seleniumNode = Node("sel", capabilities: "browser:chromium");
+        var playwrightNode = Node("pw", capabilities: "playwright:chromium");
+        var session = BrowserSession.Create(
+            "playwright-chromium", "chromium", "1.66.0", "mcr.microsoft.com/playwright:v1.66.0-noble",
+            SessionMode.Automated, 2, 2048, 30, "hash", "secret", Now, SessionEngine.Playwright);
+        session.Enqueue(Now);
+
+        Assert.Same(playwrightNode, SessionScheduler.SelectNode(session, [seleniumNode, playwrightNode], []));
+    }
 }

@@ -3,7 +3,7 @@ using CrossLab.Contracts.Sessions;
 namespace CrossLab.NodeAgent.Runtime;
 
 /// <summary>Where a browser runtime can be reached from the agent.</summary>
-public sealed record RuntimeEndpoints(Uri WebDriver, Uri Viewer);
+public sealed record RuntimeEndpoints(Uri WebDriver, Uri Viewer, Uri? Playwright = null);
 
 public sealed record RuntimeInstance(Guid SessionId, bool Running);
 
@@ -24,6 +24,9 @@ public interface IBrowserRuntime
     Task<IReadOnlyList<RuntimeInstance>> ListAsync(CancellationToken cancellationToken);
 
     Task<string> GetLogAsync(Guid sessionId, CancellationToken cancellationToken);
+
+    /// <summary>Stops the video sidecar (if any) and returns the recorded MP4 bytes, or null.</summary>
+    Task<byte[]?> GetVideoAsync(Guid sessionId, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
 
     /// <summary>Removes everything belonging to the session. Safe to call when nothing exists.</summary>
     Task RemoveAsync(Guid sessionId, CancellationToken cancellationToken);

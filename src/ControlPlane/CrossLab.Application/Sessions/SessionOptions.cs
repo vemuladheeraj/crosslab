@@ -41,12 +41,15 @@ public sealed class BrowserEnvironment
 {
     public string DisplayName { get; set; } = string.Empty;
 
-    /// <summary>WebDriver browserName, e.g. "chrome" or "firefox".</summary>
+    /// <summary>WebDriver or Playwright browser name, e.g. "chrome", "firefox", "edge" or "chromium".</summary>
     public string Browser { get; set; } = string.Empty;
 
     public string Version { get; set; } = string.Empty;
 
-    /// <summary>A pinned Selenium standalone image. Never "latest".</summary>
+    /// <summary>Execution engine: "Selenium" or "Playwright".</summary>
+    public string Engine { get; set; } = "Selenium";
+
+    /// <summary>A pinned container image. Never "latest".</summary>
     public string Image { get; set; } = string.Empty;
 
     public double Cpu { get; set; } = 2;
@@ -66,4 +69,7 @@ public sealed class ArtifactOptions
 
     [Range(1024, 100 * 1024 * 1024)]
     public int MaxSizeBytes { get; set; } = 10 * 1024 * 1024;
+
+    [Range(1024, 500 * 1024 * 1024)]
+    public int MaxVideoSizeBytes { get; set; } = 100 * 1024 * 1024;
 }

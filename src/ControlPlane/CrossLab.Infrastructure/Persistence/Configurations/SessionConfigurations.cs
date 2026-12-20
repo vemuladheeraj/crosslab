@@ -16,6 +16,11 @@ internal sealed class BrowserSessionConfiguration : IEntityTypeConfiguration<Bro
         builder.Property(s => s.BrowserVersion).HasColumnName("browser_version").HasMaxLength(64).IsRequired();
         builder.Property(s => s.Image).HasColumnName("image").HasMaxLength(256).IsRequired();
         builder.Property(s => s.Mode).HasColumnName("mode").HasConversion<string>().HasMaxLength(16);
+        builder.Property(s => s.Engine).HasColumnName("engine").HasConversion<string>().HasMaxLength(16).HasDefaultValue(SessionEngine.Selenium);
+        builder.Property(s => s.RecordVideo).HasColumnName("record_video").HasDefaultValue(false);
+        builder.Property(s => s.TestRunId).HasColumnName("test_run_id");
+        builder.Property(s => s.TestName).HasColumnName("test_name").HasMaxLength(BrowserSession.MaxTestNameLength);
+        builder.Property(s => s.Tags).HasColumnName("tags");
         builder.Property(s => s.State).HasColumnName("state").HasConversion<string>().HasMaxLength(32);
         builder.Property(s => s.Cleanup).HasColumnName("cleanup_state").HasConversion<string>().HasMaxLength(16);
         builder.Property(s => s.NodeId).HasColumnName("node_id");
@@ -35,6 +40,29 @@ internal sealed class BrowserSessionConfiguration : IEntityTypeConfiguration<Bro
         builder.HasIndex(s => s.State);
         builder.HasIndex(s => s.Cleanup);
         builder.HasIndex(s => s.CreatedAt);
+        builder.HasIndex(s => s.TestRunId);
+        builder.HasOne<TestRun>().WithMany().HasForeignKey(s => s.TestRunId).OnDelete(DeleteBehavior.SetNull);
+    }
+}
+
+internal sealed class TestRunConfiguration : IEntityTypeConfiguration<TestRun>
+{
+    public void Configure(EntityTypeBuilder<TestRun> builder)
+    {
+        builder.ToTable("test_runs");
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(r => r.Name).HasColumnName("name").HasMaxLength(TestRun.MaxNameLength).IsRequired();
+        builder.Property(r => r.Branch).HasColumnName("branch").HasMaxLength(TestRun.MaxBranchLength);
+        builder.Property(r => r.CommitSha).HasColumnName("commit_sha").HasMaxLength(TestRun.MaxCommitLength);
+        builder.Property(r => r.ExternalId).HasColumnName("external_id").HasMaxLength(TestRun.MaxExternalIdLength);
+        builder.Property(r => r.Tags).HasColumnName("tags");
+        builder.Property(r => r.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(16);
+        builder.Property(r => r.Summary).HasColumnName("summary").HasMaxLength(TestRun.MaxSummaryLength);
+        builder.Property(r => r.StartedAt).HasColumnName("started_at");
+        builder.Property(r => r.EndedAt).HasColumnName("ended_at");
+        builder.Property(r => r.Version).HasColumnName("version").IsConcurrencyToken();
+        builder.HasIndex(r => r.StartedAt);
     }
 }
 

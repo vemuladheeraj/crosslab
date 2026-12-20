@@ -86,6 +86,32 @@ public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> opt
         return node is null ? null : ToDto(node);
     }
 
+    public async Task<NodeDto?> DrainAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var node = await nodes.FindByIdAsync(id, cancellationToken).ConfigureAwait(false);
+        if (node is null)
+        {
+            return null;
+        }
+
+        node.Drain();
+        await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return ToDto(node);
+    }
+
+    public async Task<NodeDto?> UndrainAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var node = await nodes.FindByIdAsync(id, cancellationToken).ConfigureAwait(false);
+        if (node is null)
+        {
+            return null;
+        }
+
+        node.Undrain();
+        await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return ToDto(node);
+    }
+
     /// <summary>Marks nodes offline when they miss the heartbeat window.</summary>
     /// <returns>Number of nodes that changed state.</returns>
     public async Task<int> MarkStaleNodesOfflineAsync(CancellationToken cancellationToken)

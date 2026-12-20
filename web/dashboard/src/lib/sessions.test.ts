@@ -33,6 +33,8 @@ describe('session helpers', () => {
     expect(parseRoute('#/sessions')).toEqual({ page: 'sessions' })
     expect(parseRoute('#/sessions/abc')).toEqual({ page: 'session', id: 'abc' })
     expect(parseRoute('#/new/chrome')).toEqual({ page: 'new', environmentId: 'chrome' })
+    expect(parseRoute('#/runs')).toEqual({ page: 'runs' })
+    expect(parseRoute('#/runs/run-1')).toEqual({ page: 'run', id: 'run-1' })
   })
 
   it('prefers field errors in problem responses', () => {

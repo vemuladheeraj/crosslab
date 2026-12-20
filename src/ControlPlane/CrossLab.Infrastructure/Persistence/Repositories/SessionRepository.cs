@@ -22,10 +22,73 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
+    public async Task<IReadOnlyList<BrowserSession>> ListFilteredAsync(
+        SessionState? state,
+        string? browser,
+        SessionEngine? engine,
+        Guid? testRunId,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var query = db.Sessions.AsNoTracking().AsQueryable();
+        if (state is { } st)
+        {
+            query = query.Where(s => s.State == st);
+        }
+
+        if (!string.IsNullOrWhiteSpace(browser))
+        {
+            var normalized = browser.Trim().ToLowerInvariant();
+            query = query.Where(s => s.Browser == normalized);
+        }
+
+        if (engine is { } eng)
+        {
+            query = query.Where(s => s.Engine == eng);
+        }
+
+        if (testRunId is { } runId)
+        {
+            query = query.Where(s => s.TestRunId == runId);
+        }
+
+        return await query
+            .OrderByDescending(s => s.CreatedAt)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<BrowserSession>> ListOpenAsync(CancellationToken cancellationToken) =>
         await db.Sessions
             .Where(s => ActiveStates.Contains(s.State) || s.Cleanup == CleanupState.Pending)
             .OrderBy(s => s.CreatedAt)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public void AddTestRun(TestRun run) => db.TestRuns.Add(run);
+
+    public Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken) =>
+        db.TestRuns.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+
+    public async Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken) =>
+        await db.TestRuns.AsNoTracking()
+            .OrderByDescending(r => r.StartedAt)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken) =>
+        await db.Sessions.AsNoTracking()
+            .Where(s => s.TestRunId == testRunId)
+            .OrderByDescending(s => s.CreatedAt)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<BrowserSession>> ListSessionsForRunsAsync(
+        IReadOnlyCollection<Guid> testRunIds, CancellationToken cancellationToken) =>
+        await db.Sessions.AsNoTracking()
+            .Where(s => s.TestRunId != null && testRunIds.Contains(s.TestRunId.Value))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 

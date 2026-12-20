@@ -13,6 +13,7 @@ public sealed record LiveSession(string RuntimeSecret, RuntimeEndpoints Endpoint
 /// </summary>
 public sealed partial class SessionSupervisor(IBrowserRuntime runtime, IBrowserProbe probe, ILogger<SessionSupervisor> logger) : IDisposable
 {
+    public Func<Guid, string, byte[], string, CancellationToken, Task>? ArtifactUploader { get; set; }
     private sealed class Tracked : IDisposable
     {
         public CancellationTokenSource Cancellation { get; } = new();
@@ -153,11 +154,19 @@ public sealed partial class SessionSupervisor(IBrowserRuntime runtime, IBrowserP
 
             var endpoints = await runtime.GetEndpointsAsync(id, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The browser container stopped during startup.");
-            await probe.WaitUntilReadyAsync(endpoints, secret, cancellationToken).ConfigureAwait(false);
-
-            var driverSessionId = assignment.Mode == "Manual"
-                ? await probe.OpenBrowserAsync(endpoints, secret, assignment.Browser, cancellationToken).ConfigureAwait(false)
-                : null;
+            var isPlaywright = string.Equals(assignment.Engine, "Playwright", StringComparison.OrdinalIgnoreCase);
+            string? driverSessionId = null;
+            if (isPlaywright)
+            {
+                await probe.WaitUntilPlaywrightReadyAsync(endpoints, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await probe.WaitUntilReadyAsync(endpoints, secret, cancellationToken).ConfigureAwait(false);
+                driverSessionId = assignment.Mode == "Manual"
+                    ? await probe.OpenBrowserAsync(endpoints, secret, assignment.Browser, cancellationToken).ConfigureAwait(false)
+                    : null;
+            }
 
             _live[id] = new LiveSession(secret, endpoints);
             tracked.Settled = true;
@@ -200,6 +209,21 @@ public sealed partial class SessionSupervisor(IBrowserRuntime runtime, IBrowserP
 
         try
         {
+            if (report && ArtifactUploader is { } uploader)
+            {
+                try
+                {
+                    if (await runtime.GetVideoAsync(id, cancellationToken).ConfigureAwait(false) is { Length: > 0 } video)
+                    {
+                        await uploader(id, "Video", video, "session.mp4", cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    LogVideoUploadFailed(ex, id);
+                }
+            }
+
             var log = report ? await runtime.GetLogAsync(id, cancellationToken).ConfigureAwait(false) : null;
             await runtime.RemoveAsync(id, cancellationToken).ConfigureAwait(false);
             if (report)
@@ -225,4 +249,7 @@ public sealed partial class SessionSupervisor(IBrowserRuntime runtime, IBrowserP
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not remove session {SessionId}; will retry")]
     private partial void LogRemoveFailed(Exception exception, Guid sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not upload video for session {SessionId}")]
+    private partial void LogVideoUploadFailed(Exception exception, Guid sessionId);
 }

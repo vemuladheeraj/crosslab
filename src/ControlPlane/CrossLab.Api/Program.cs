@@ -37,7 +37,9 @@ app.MapHealthEndpoints();
 app.MapSystemEndpoints();
 app.MapNodeEndpoints();
 app.MapSessionEndpoints();
+app.MapTestRunEndpoints();
 app.MapWebDriverGateway();
+app.MapPlaywrightGateway();
 
 await app.RunAsync();
 

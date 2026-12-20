@@ -16,6 +16,8 @@ internal static class NodeEndpoints
         group.MapGet("/{id:guid}", GetNodeAsync).WithName("GetNode");
         group.MapPost("/register", RegisterNodeAsync).WithName("RegisterNode");
         group.MapPost("/{id:guid}/heartbeat", HeartbeatAsync).WithName("NodeHeartbeat");
+        group.MapPost("/{id:guid}/drain", DrainNodeAsync).WithName("DrainNode");
+        group.MapPost("/{id:guid}/undrain", UndrainNodeAsync).WithName("UndrainNode");
 
         return app;
     }
@@ -61,6 +63,12 @@ internal static class NodeEndpoints
             _ => TypedResults.Unauthorized(),
         };
     }
+
+    private static async Task<Results<Ok<NodeDto>, NotFound>> DrainNodeAsync(Guid id, NodeService nodes, CancellationToken ct) =>
+        await nodes.DrainAsync(id, ct) is { } node ? TypedResults.Ok(node) : TypedResults.NotFound();
+
+    private static async Task<Results<Ok<NodeDto>, NotFound>> UndrainNodeAsync(Guid id, NodeService nodes, CancellationToken ct) =>
+        await nodes.UndrainAsync(id, ct) is { } node ? TypedResults.Ok(node) : TypedResults.NotFound();
 
     internal static string? ReadBearerToken(HttpContext http)
     {

@@ -93,7 +93,9 @@ jobs:
           global-json-file: global.json
       - name: Pull the catalogue's browser images
         run: |
-          jq -r '.Sessions.Environments[].Image' src/ControlPlane/CrossLab.Api/appsettings.json | xargs -n1 docker pull --quiet
+          jq -r '.Sessions.Environments[].Image' src/ControlPlane/CrossLab.Api/appsettings.json | sort -u | xargs -n1 docker pull --quiet
+          VIDEO_IMAGE=$(jq -r '.Agent.Runtime.VideoImage // empty' src/NodeAgent/CrossLab.NodeAgent/appsettings.json)
+          if [ -n "$VIDEO_IMAGE" ]; then docker pull --quiet "$VIDEO_IMAGE"; fi
       - run: docker compose up -d --build
       - name: Wait for a node that can run browsers
         run: |

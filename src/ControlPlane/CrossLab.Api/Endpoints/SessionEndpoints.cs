@@ -3,7 +3,10 @@ using CrossLab.Application.Nodes;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Sessions;
+using CrossLab.Domain.Sessions;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace CrossLab.Api.Endpoints;
 
@@ -23,6 +26,9 @@ internal static class SessionEndpoints
         group.MapPost("/{id:guid}/stop", StopAsync).WithName("StopSession");
         group.MapGet("/{id:guid}/events", ListEventsAsync).WithName("ListSessionEvents");
         group.MapGet("/{id:guid}/artifacts", ListArtifactsAsync).WithName("ListSessionArtifacts");
+        group.MapPost("/{id:guid}/artifacts", UploadClientArtifactAsync)
+            .WithName("UploadSessionArtifact")
+            .WithMetadata(new RequestSizeLimitAttribute(500L * 1024 * 1024));
         group.MapGet("/{id:guid}/artifacts/{artifactId:guid}", DownloadArtifactAsync).WithName("DownloadSessionArtifact");
         group.MapPost("/{id:guid}/screenshots", CaptureScreenshotAsync).WithName("CaptureScreenshot");
         group.MapGet("/{id:guid}/connection", ConnectAsync).WithName("GetSessionConnection");
@@ -31,12 +37,23 @@ internal static class SessionEndpoints
         app.MapPost($"{ApiRoutes.Nodes}/{{id:guid}}/sessions/sync", SyncAsync)
             .WithName("SyncNodeSessions")
             .WithTags("Nodes");
+        app.MapPost($"{ApiRoutes.Nodes}/{{id:guid}}/sessions/{{sessionId:guid}}/artifacts", UploadNodeArtifactAsync)
+            .WithName("UploadNodeSessionArtifact")
+            .WithTags("Nodes")
+            .WithMetadata(new RequestSizeLimitAttribute(500L * 1024 * 1024));
 
         return app;
     }
 
-    private static async Task<Ok<IReadOnlyList<SessionDto>>> ListAsync(SessionService sessions, CancellationToken ct) =>
-        TypedResults.Ok(await sessions.ListAsync(ct));
+    private static async Task<Ok<IReadOnlyList<SessionDto>>> ListAsync(
+        SessionService sessions,
+        string? state = null,
+        string? browser = null,
+        string? engine = null,
+        Guid? testRunId = null,
+        int limit = 200,
+        CancellationToken ct = default) =>
+        TypedResults.Ok(await sessions.ListFilteredAsync(new SessionQuery(state, browser, engine, testRunId, limit), ct));
 
     private static async Task<Results<Created<CreateSessionResponse>, ValidationProblem, ProblemHttpResult>> CreateAsync(
         CreateSessionRequest request, SessionService sessions, HttpContext http, CancellationToken ct)
@@ -152,5 +169,97 @@ internal static class SessionEndpoints
             HeartbeatOutcome.UnknownNode => TypedResults.NotFound(),
             _ => TypedResults.Unauthorized(),
         };
+    }
+
+    private static async Task<Results<Ok<ArtifactDto>, NotFound, BadRequest<ProblemDetails>>> UploadClientArtifactAsync(
+        Guid id,
+        string? kind,
+        string? fileName,
+        HttpContext http,
+        SessionService sessions,
+        IOptions<ArtifactOptions> artifactOptions,
+        CancellationToken ct)
+    {
+        if (!TryParseArtifactKind(kind ?? http.Request.Headers[CrossLabHeaders.ArtifactKind].ToString(), out var parsed))
+        {
+            return TypedResults.BadRequest(new ProblemDetails { Detail = "Specify a valid artifact kind." });
+        }
+
+        var maxBytes = parsed is ArtifactKind.Video or ArtifactKind.PlaywrightTrace
+            ? artifactOptions.Value.MaxVideoSizeBytes
+            : artifactOptions.Value.MaxSizeBytes;
+        var bytes = await ReadBoundedBodyAsync(http.Request.Body, maxBytes, ct);
+        if (bytes is null)
+        {
+            return TypedResults.BadRequest(new ProblemDetails { Detail = $"Artifact exceeds maximum allowed size ({maxBytes} bytes)." });
+        }
+
+        if (bytes.Length == 0)
+        {
+            return TypedResults.BadRequest(new ProblemDetails { Detail = "Artifact body must not be empty." });
+        }
+
+        return await sessions.UploadArtifactAsync(id, parsed, bytes, fileName, ct) is { } artifact
+            ? TypedResults.Ok(artifact)
+            : TypedResults.NotFound();
+    }
+
+    private static async Task<Results<Ok<ArtifactDto>, UnauthorizedHttpResult, NotFound, BadRequest<ProblemDetails>>> UploadNodeArtifactAsync(
+        Guid id,
+        Guid sessionId,
+        string? kind,
+        string? fileName,
+        HttpContext http,
+        NodeSessionSyncService sync,
+        IOptions<ArtifactOptions> artifactOptions,
+        CancellationToken ct)
+    {
+        if (!TryParseArtifactKind(kind ?? http.Request.Headers[CrossLabHeaders.ArtifactKind].ToString(), out var parsed))
+        {
+            return TypedResults.BadRequest(new ProblemDetails { Detail = "Specify a valid artifact kind." });
+        }
+
+        var maxBytes = parsed is ArtifactKind.Video or ArtifactKind.PlaywrightTrace
+            ? artifactOptions.Value.MaxVideoSizeBytes
+            : artifactOptions.Value.MaxSizeBytes;
+        var bytes = await ReadBoundedBodyAsync(http.Request.Body, maxBytes, ct);
+        if (bytes is null || bytes.Length == 0)
+        {
+            return TypedResults.BadRequest(new ProblemDetails { Detail = $"Artifact must be non-empty and at most {maxBytes} bytes." });
+        }
+
+        var (outcome, artifact) = await sync.UploadArtifactAsync(
+            id, NodeEndpoints.ReadBearerToken(http), sessionId, parsed, bytes, fileName, ct);
+        return outcome switch
+        {
+            HeartbeatOutcome.Accepted when artifact is not null => TypedResults.Ok(artifact),
+            HeartbeatOutcome.Accepted => TypedResults.BadRequest(new ProblemDetails { Detail = "Artifact could not be stored." }),
+            HeartbeatOutcome.UnknownNode => TypedResults.NotFound(),
+            _ => TypedResults.Unauthorized(),
+        };
+    }
+
+    private static bool TryParseArtifactKind(string? raw, out ArtifactKind kind) =>
+        Enum.TryParse(raw, ignoreCase: true, out kind) && Enum.IsDefined(kind);
+
+    private static async Task<byte[]?> ReadBoundedBodyAsync(Stream body, int maxBytes, CancellationToken ct)
+    {
+        using var memory = new MemoryStream();
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var read = await body.ReadAsync(buffer, ct);
+            if (read == 0)
+            {
+                return memory.ToArray();
+            }
+
+            if (memory.Length + read > maxBytes)
+            {
+                return null;
+            }
+
+            memory.Write(buffer, 0, read);
+        }
     }
 }

@@ -30,6 +30,8 @@ const statusTones: Record<string, keyof typeof tones> = {
   StartupFailed: 'bad',
   ExecutionFailed: 'bad',
   TimedOut: 'bad',
+  Failed: 'bad',
+  Aborted: 'warn',
 }
 
 export function StatusBadge({ status }: { status: string }) {

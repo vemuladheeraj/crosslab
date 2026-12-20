@@ -41,6 +41,113 @@ public enum ArtifactKind
     BrowserLog,
     ContainerLog,
     Metadata,
+    Video,
+    PlaywrightTrace,
+}
+
+public enum TestRunStatus
+{
+    Running,
+    Completed,
+    Failed,
+    Aborted,
+}
+
+/// <summary>Groups related browser sessions into a CI or QA test run.</summary>
+public sealed class TestRun
+{
+    public const int MaxNameLength = 128;
+    public const int MaxBranchLength = 128;
+    public const int MaxCommitLength = 64;
+    public const int MaxExternalIdLength = 128;
+    public const int MaxSummaryLength = 1024;
+
+    private TestRun()
+    {
+        Name = string.Empty;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Name { get; private set; }
+
+    public string? Branch { get; private set; }
+
+    public string? CommitSha { get; private set; }
+
+    public string? ExternalId { get; private set; }
+
+    public List<string> Tags { get; private set; } = [];
+
+    public TestRunStatus Status { get; private set; }
+
+    public string? Summary { get; private set; }
+
+    public DateTimeOffset StartedAt { get; private set; }
+
+    public DateTimeOffset? EndedAt { get; private set; }
+
+    /// <summary>Optimistic concurrency token.</summary>
+    public int Version { get; private set; }
+
+    public static TestRun Create(
+        string name,
+        string? branch,
+        string? commitSha,
+        string? externalId,
+        IEnumerable<string>? tags,
+        DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return new TestRun
+        {
+            Id = Guid.CreateVersion7(now),
+            Name = Clip(name.Trim(), MaxNameLength),
+            Branch = NormalizeOptional(branch, MaxBranchLength),
+            CommitSha = NormalizeOptional(commitSha, MaxCommitLength),
+            ExternalId = NormalizeOptional(externalId, MaxExternalIdLength),
+            Tags = NormalizeTags(tags),
+            Status = TestRunStatus.Running,
+            StartedAt = now,
+        };
+    }
+
+    public bool Complete(TestRunStatus status, string? summary, DateTimeOffset now)
+    {
+        if (Status != TestRunStatus.Running)
+        {
+            return false;
+        }
+
+        Status = status == TestRunStatus.Running ? TestRunStatus.Completed : status;
+        Summary = NormalizeOptional(summary, MaxSummaryLength);
+        EndedAt = now;
+        Version++;
+        return true;
+    }
+
+    public static List<string> NormalizeTags(IEnumerable<string>? tags) =>
+        (tags ?? [])
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim().ToLowerInvariant())
+            .Select(t => t.Length <= 64 ? t : t[..64])
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .Take(20)
+            .ToList();
+
+    private static string? NormalizeOptional(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        return Clip(value.Trim(), maxLength);
+    }
+
+    private static string Clip(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
 }
 
 /// <summary>Metadata of a stored evidence file. The bytes live in the artifact store.</summary>

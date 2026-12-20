@@ -29,6 +29,7 @@ internal static class SessionGateway
     {
         app.Map("sessions/{id:guid}/wd/{**path}", ForwardWebDriverAsync);
         app.MapGet("sessions/{id:guid}/vnc", ForwardViewerAsync);
+        app.MapGet("sessions/{id:guid}/pw", ForwardPlaywrightAsync);
         return app;
     }
 
@@ -49,14 +50,23 @@ internal static class SessionGateway
 
         var destination = new Uri(
             live.Endpoints.WebDriver, string.Join('/', segments.Select(Uri.EscapeDataString)) + context.Request.QueryString);
-        await ForwardAsync(context, forwarder, destination, live);
+        await ForwardAsync(context, forwarder, destination, live, sendRouterAuth: true);
     }
 
     private static async Task ForwardViewerAsync(Guid id, HttpContext context, SessionSupervisor supervisor, IHttpForwarder forwarder)
     {
         if (await AuthorizeAsync(id, context, supervisor) is { } live)
         {
-            await ForwardAsync(context, forwarder, new Uri(live.Endpoints.Viewer, "websockify"), live);
+            await ForwardAsync(context, forwarder, new Uri(live.Endpoints.Viewer, "websockify"), live, sendRouterAuth: true);
+        }
+    }
+
+    private static async Task ForwardPlaywrightAsync(Guid id, HttpContext context, SessionSupervisor supervisor, IHttpForwarder forwarder)
+    {
+        if (await AuthorizeAsync(id, context, supervisor) is { } live)
+        {
+            var destination = live.Endpoints.Playwright ?? live.Endpoints.WebDriver;
+            await ForwardAsync(context, forwarder, destination, live, sendRouterAuth: false);
         }
     }
 
@@ -75,17 +85,17 @@ internal static class SessionGateway
         return live;
     }
 
-    private static async Task ForwardAsync(HttpContext context, IHttpForwarder forwarder, Uri destination, LiveSession live)
+    private static async Task ForwardAsync(HttpContext context, IHttpForwarder forwarder, Uri destination, LiveSession live, bool sendRouterAuth)
     {
         var error = await forwarder.SendAsync(
-            context, destination.GetLeftPart(UriPartial.Authority), Client, RequestConfig, new Transformer(destination, live));
+            context, destination.GetLeftPart(UriPartial.Authority), Client, RequestConfig, new Transformer(destination, live, sendRouterAuth));
         if (error != ForwarderError.None && !context.Response.HasStarted)
         {
             context.Response.StatusCode = StatusCodes.Status502BadGateway;
         }
     }
 
-    private sealed class Transformer(Uri destination, LiveSession live) : HttpTransformer
+    private sealed class Transformer(Uri destination, LiveSession live, bool sendRouterAuth) : HttpTransformer
     {
         public override async ValueTask TransformRequestAsync(
             HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
@@ -94,7 +104,14 @@ internal static class SessionGateway
             proxyRequest.RequestUri = destination;
             proxyRequest.Headers.Host = null;
             proxyRequest.Headers.Remove(GatewayRoutes.SessionKeyHeader);
-            proxyRequest.Headers.Authorization = BrowserProbe.RouterAuthorization(live.RuntimeSecret);
+            if (sendRouterAuth)
+            {
+                proxyRequest.Headers.Authorization = BrowserProbe.RouterAuthorization(live.RuntimeSecret);
+            }
+            else
+            {
+                proxyRequest.Headers.Authorization = null;
+            }
         }
     }
 }

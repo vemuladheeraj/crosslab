@@ -14,6 +14,8 @@ public sealed class CrossLabDbContext(DbContextOptions<CrossLabDbContext> option
 
     public DbSet<SessionArtifact> SessionArtifacts => Set<SessionArtifact>();
 
+    public DbSet<TestRun> TestRuns => Set<TestRun>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);

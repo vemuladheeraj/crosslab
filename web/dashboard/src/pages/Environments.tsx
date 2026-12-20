@@ -22,12 +22,18 @@ export function Environments() {
                     <StatusBadge status={e.available ? 'Available' : 'Unavailable'} />
                   </div>
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                    <dt className="text-slate-500">Engine</dt>
+                    <dd>{e.engine}</dd>
                     <dt className="text-slate-500">Version</dt>
                     <dd>{e.browserVersion}</dd>
                     <dt className="text-slate-500">Modes</dt>
                     <dd>{e.modes.join(', ')}</dd>
                     <dt className="text-slate-500">Access</dt>
-                    <dd>{[e.vnc && 'Live view', e.webDriver && 'WebDriver'].filter(Boolean).join(', ')}</dd>
+                    <dd>
+                      {[e.vnc && 'Live view', e.webDriver && 'WebDriver', e.engine === 'Playwright' && 'Playwright WS']
+                        .filter(Boolean)
+                        .join(', ')}
+                    </dd>
                     <dt className="text-slate-500">Resources</dt>
                     <dd>
                       {e.cpu} CPU · {formatMemory(e.memoryMb)}

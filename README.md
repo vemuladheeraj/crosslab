@@ -4,15 +4,15 @@
 
 CrossLab does not reinvent browsers, emulators or WebDriver. It orchestrates proven tools (Selenium Grid, Playwright, Android Emulator, Appium) behind one control plane, one dashboard and one API.
 
-> **Status: Phase 2 (desktop browsers).** Isolated Chrome and Firefox sessions, manual live view, Selenium from C#, and evidence collection work for trusted local use. It has no user accounts yet. [What was tested](docs/status.md) · [Roadmap](docs/roadmap.md)
+> **Status: Phase 3 (Playwright & evidence) implemented.** Isolated Chrome, Firefox and Edge Selenium sessions, Playwright remote server sessions, manual live view, video recording, test run history, local artifact storage, and node draining work for trusted local use. It has no user accounts yet. [What was tested](docs/status.md) · [Roadmap](docs/roadmap.md)
 
 ## What works today
 
-- **Browser sessions**: one hardened Selenium container and network per session, removed on stop, failure or expiry; browsers reach public sites only unless you allow a host
+- **Browser sessions**: one hardened container and network per session (Chrome, Firefox, Edge via Selenium; Chromium, Firefox via Playwright), removed on stop, failure or expiry; browsers reach public sites only unless you allow a host
 - **Manual testing** in the dashboard through a live, interactive view
-- **Selenium tests** against `/wd/hub` with per-session credentials ([C# example](docs/selenium-csharp.md))
-- **Evidence**: screenshots, browser console log, container log, session history
-- **Nodes**: registration, heartbeats, capability discovery and capacity-aware allocation
+- **Automated tests**: Selenium via `/wd/hub` ([C# example](docs/selenium-csharp.md)) and Playwright via `/pw/{sessionId}` WebSocket
+- **Evidence & history**: screenshots (including on timeout), browser console log, container log, MP4 video recording sidecar, Playwright traces, test runs, session filtering, and local disk artifact storage
+- **Nodes**: registration, heartbeats, drain/resume scheduling, capability discovery and capacity-aware allocation
 - **Control plane** (ASP.NET Core, .NET 10, PostgreSQL) and **dashboard** (React, TypeScript, Tailwind)
 
 ## Repository layout
@@ -67,7 +67,7 @@ Run each `dotnet run` in its own terminal. The natively run agent is [not yet te
 
 ### Guides
 
-[Manual testing](docs/manual-testing.md) · [Selenium from C#](docs/selenium-csharp.md) · [API](docs/api.md) · [Browser runtime](docs/browser-runtime.md) · [Docker Compose](docs/docker-compose.md) · [Linux node](docs/linux-node.md) · [Troubleshooting](docs/troubleshooting.md)
+[Manual testing](docs/manual-testing.md) · [Playwright](docs/playwright.md) · [Selenium from C#](docs/selenium-csharp.md) · [API](docs/api.md) · [Browser runtime](docs/browser-runtime.md) · [Docker Compose](docs/docker-compose.md) · [Linux node](docs/linux-node.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Configuration
 
@@ -86,8 +86,8 @@ Run each `dotnet run` in its own terminal. The natively run agent is [not yet te
 | `Sessions:PublicUrl` | API | `http://localhost:5080/` | Base of WebDriver URLs |
 | `Sessions:MaxActiveSessions` | API | `10` | |
 | `Sessions:QueueTimeoutSeconds` / `StartupTimeoutSeconds` | API | `120` / `600` | |
-| `Sessions:Environments` | API | Chrome, Firefox | Browser catalogue |
-| `Artifacts:Directory` / `RetentionDays` / `MaxSizeBytes` | API | `artifacts` / `7` / 10 MB | Evidence storage |
+| `Sessions:Environments` | API | Chrome, Firefox, Edge, Playwright Chromium/Firefox | Browser catalogue |
+| `Artifacts:Directory` / `RetentionDays` / `MaxSizeBytes` / `MaxVideoSizeBytes` | API | `artifacts` / `7` / 10 MB / 100 MB | Local on-disk evidence storage |
 | `AllowedHosts` | API | `localhost;127.0.0.1;[::1]` | Other host names are refused |
 
 Browser runtime settings of the agent are in [docs/browser-runtime.md](docs/browser-runtime.md).

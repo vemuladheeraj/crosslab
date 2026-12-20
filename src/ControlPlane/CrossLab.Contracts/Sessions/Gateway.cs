@@ -8,4 +8,6 @@ public static class GatewayRoutes
     public static string WebDriver(Guid sessionId, string path) => $"sessions/{sessionId}/wd/{path}";
 
     public static string Viewer(Guid sessionId) => $"sessions/{sessionId}/vnc";
+
+    public static string Playwright(Guid sessionId) => $"sessions/{sessionId}/pw";
 }

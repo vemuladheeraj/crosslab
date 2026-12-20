@@ -12,15 +12,38 @@ public class NodeAgentRuntimeTests
     private static readonly DateTimeOffset Now = new(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
 
     private static SessionAssignment Assignment(
-        Guid id, string action = SessionActions.Run, bool provisioned = false, string image = "selenium/standalone-chrome:1", string mode = "Automated") =>
-        new(id, action, provisioned, "chrome", image, mode, 1.5, 2048, Now.AddMinutes(10), "runtime-secret");
+        Guid id,
+        string action = SessionActions.Run,
+        bool provisioned = false,
+        string image = "selenium/standalone-chrome:1",
+        string mode = "Automated",
+        string engine = "Selenium",
+        bool recordVideo = false) =>
+        new(id, action, provisioned, "chrome", image, mode, 1.5, 2048, Now.AddMinutes(10), "runtime-secret", engine, recordVideo);
 
     private static DockerBrowserRuntime Runtime(
-        FakeDocker docker, ContainerConnectivity connectivity = ContainerConnectivity.PublishedPort, string? egressProxy = null)
+        FakeDocker docker,
+        ContainerConnectivity connectivity = ContainerConnectivity.PublishedPort,
+        string? egressProxy = null,
+        string? videoImage = null,
+        bool includePlaywright = false)
     {
-        var options = new RuntimeOptions { Connectivity = connectivity, SelfContainer = "agent", EgressProxyContainer = egressProxy };
+        var options = new RuntimeOptions
+        {
+            Connectivity = connectivity,
+            SelfContainer = "agent",
+            EgressProxyContainer = egressProxy,
+            VideoImage = videoImage,
+        };
         options.AllowedImagePrefixes.Add("selenium/standalone-");
+        options.AllowedImagePrefixes.Add("selenium/video:");
+        options.AllowedImagePrefixes.Add("mcr.microsoft.com/playwright:");
         options.Browsers.Add("chrome");
+        if (includePlaywright)
+        {
+            options.PlaywrightBrowsers.Add("chromium");
+        }
+
         return new DockerBrowserRuntime(
             docker, Options.Create(options), Options.Create(new AgentOptions { NodeName = "n1" }),
             new ManualTimeProvider(Now), NullLogger<DockerBrowserRuntime>.Instance);
@@ -191,6 +214,72 @@ public class NodeAgentRuntimeTests
         Assert.Equal((stopped, SessionPhases.Removed, "log"), (report.SessionId, report.Phase, report.ContainerLog));
     }
 
+    [Fact]
+    public void Playwright_container_runs_server_with_hardening_and_port_3000()
+    {
+        var assignment = Assignment(Guid.NewGuid(), image: "mcr.microsoft.com/playwright:v1.66.0-noble", engine: "Playwright");
+        var (arguments, _) = Runtime(new FakeDocker()).BuildRunCommand(assignment, "runtime-secret", 600);
+        var line = string.Join(' ', arguments);
+
+        Assert.Contains("--cap-drop ALL", line, StringComparison.Ordinal);
+        Assert.Contains("--security-opt no-new-privileges", line, StringComparison.Ordinal);
+        Assert.Contains("--label crosslab.engine=playwright", line, StringComparison.Ordinal);
+        Assert.Contains("--publish 127.0.0.1::3000", line, StringComparison.Ordinal);
+        Assert.EndsWith("npx playwright run-server --port 3000 --host 0.0.0.0", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Video_sidecar_starts_when_requested_and_is_removed_on_cleanup()
+    {
+        var docker = new FakeDocker();
+        var runtime = Runtime(docker, ContainerConnectivity.Network, videoImage: "selenium/video:ffmpeg-9.0.3-20261212");
+        var id = Guid.NewGuid();
+
+        await runtime.StartAsync(Assignment(id, recordVideo: true), CancellationToken.None);
+        await runtime.RemoveAsync(id, CancellationToken.None);
+
+        var commands = docker.Commands.Select(c => string.Join(' ', c)).ToList();
+        Assert.Contains(commands, c => c.Contains($"--name {DockerBrowserRuntime.VideoContainerName(id)}", StringComparison.Ordinal)
+            && c.Contains("crosslab.role=video", StringComparison.Ordinal));
+        Assert.Contains(commands, c => c.StartsWith($"rm --force --volumes {DockerBrowserRuntime.VideoContainerName(id)}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Discover_reports_playwright_and_video_capabilities()
+    {
+        var docker = new FakeDocker { Result = new CommandResult(0, "linux 29.1.0", string.Empty) };
+        var capabilities = await Runtime(
+            docker, videoImage: "selenium/video:ffmpeg-9.0.3-20261212", includePlaywright: true)
+            .DiscoverAsync(CancellationToken.None);
+
+        Assert.Equal(["docker", "browser:chrome", "playwright:chromium", "video"], capabilities);
+    }
+
+    [Fact]
+    public async Task Supervisor_uploads_video_and_uses_playwright_probe()
+    {
+        var runtime = new FakeRuntime { VideoBytes = [1, 2, 3, 4] };
+        var probe = new FakeProbe();
+        using var supervisor = new SessionSupervisor(runtime, probe, NullLogger<SessionSupervisor>.Instance);
+        var uploaded = new List<(Guid SessionId, string Kind, byte[] Bytes)>();
+        supervisor.ArtifactUploader = (sid, kind, bytes, _, _) =>
+        {
+            uploaded.Add((sid, kind, bytes));
+            return Task.CompletedTask;
+        };
+
+        var pwId = Guid.NewGuid();
+        await supervisor.ReconcileAsync([Assignment(pwId, engine: "Playwright")], CancellationToken.None);
+        await supervisor.WaitForProvisioningAsync();
+        Assert.Equal(1, probe.PlaywrightWaits);
+
+        await supervisor.ReconcileAsync([Assignment(pwId, SessionActions.Remove)], CancellationToken.None);
+        var item = Assert.Single(uploaded);
+        Assert.Equal(pwId, item.SessionId);
+        Assert.Equal("Video", item.Kind);
+        Assert.Equal([1, 2, 3, 4], item.Bytes);
+    }
+
     private sealed class FakeDocker : IDockerCli
     {
         public List<IReadOnlyList<string>> Commands { get; } = [];
@@ -217,6 +306,8 @@ public class NodeAgentRuntimeTests
 
         public int Starts { get; private set; }
 
+        public byte[]? VideoBytes { get; init; }
+
         public Task<IReadOnlyList<string>> DiscoverAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(["docker"]);
 
@@ -240,6 +331,8 @@ public class NodeAgentRuntimeTests
 
         public Task<string> GetLogAsync(Guid sessionId, CancellationToken cancellationToken) => Task.FromResult("log");
 
+        public Task<byte[]?> GetVideoAsync(Guid sessionId, CancellationToken cancellationToken) => Task.FromResult(VideoBytes);
+
         public Task RemoveAsync(Guid sessionId, CancellationToken cancellationToken)
         {
             Containers.Remove(sessionId);
@@ -249,8 +342,16 @@ public class NodeAgentRuntimeTests
 
     private sealed class FakeProbe : IBrowserProbe
     {
+        public int PlaywrightWaits { get; private set; }
+
         public Task WaitUntilReadyAsync(RuntimeEndpoints endpoints, string runtimeSecret, CancellationToken cancellationToken) =>
             Task.CompletedTask;
+
+        public Task WaitUntilPlaywrightReadyAsync(RuntimeEndpoints endpoints, CancellationToken cancellationToken)
+        {
+            PlaywrightWaits++;
+            return Task.CompletedTask;
+        }
 
         public Task<string> OpenBrowserAsync(
             RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken) =>

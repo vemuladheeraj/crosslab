@@ -133,7 +133,8 @@ test on a real emulator, and results ([guide](demo.md)).
 | --- | --- |
 | Unit, Windows and Linux | 468 of 468 each |
 | Integration, Windows with PostgreSQL 17, migrations included | 366 of 366 |
-| Integration, Linux | 356 passed, 1 skipped, because it needs PostgreSQL |
+| Integration, Linux, run locally | 353 passed, 1 skipped, because it needs PostgreSQL, and 3 failed, because this report was not written yet |
+| Backend check on GitHub, Linux and Windows, with this report | Passed |
 | Dashboard: types, tests, build | 64 of 64 |
 | TypeScript SDK, Python SDK | 9 of 9, 10 of 10 |
 | Real browsers, end to end | 6 of 6 |
@@ -159,13 +160,15 @@ complete list is on the [status page](status.md).
 
 Steps that need the owner's approval:
 
-1. Commit this work and push it.
-2. Merge the pull request after its checks pass.
-3. Decide where to publish, and set the credentials ([releasing.md](releasing.md)).
-4. Push the tag `v0.2.0`.
-5. Install once from the published files, then announce.
+1. Merge the pull request after its checks pass.
+2. Decide where to publish, and set the credentials ([releasing.md](releasing.md)).
+3. Push the tag `v0.2.0`.
+4. Install once from the published files, then announce.
 
 ## W. Git
 
-Branch `feature/phase-5`, based on `83f24e8`. All of Phase 6 is uncommitted. Commits, pushes, tags and published packages in this phase: none. Two old issue templates were
-replaced by forms. Untracked files that belong to the owner, `web/site/` and `.github/workflows/pages.yml`, were left alone.
+Branch `feature/phase-5`, based on `83f24e8`. Phase 6 was committed as `34bee38` and pushed after the owner approved it. Tags and published packages: none. Two old
+issue templates were replaced by forms.
+
+That commit also contains the owner's website, `web/site/`, and its workflow `.github/workflows/pages.yml`. They are not part of Phase 6. A merge to `main`
+starts that workflow, which publishes the site if GitHub Pages is turned on for the repository.

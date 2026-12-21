@@ -130,7 +130,7 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
     public async Task<IReadOnlyList<BrowserSession>> ListFinishedBeforeAsync(
         DateTimeOffset cutoff, int limit, CancellationToken cancellationToken) =>
         await db.Sessions
-            .Where(s => s.EndedAt < cutoff && s.Cleanup != CleanupState.Pending)
+            .Where(s => s.EndedAt < cutoff && s.Cleanup != CleanupState.Pending && !db.SessionArtifacts.Any(a => a.SessionId == s.Id))
             .OrderBy(s => s.EndedAt)
             .Take(limit)
             .ToListAsync(cancellationToken)

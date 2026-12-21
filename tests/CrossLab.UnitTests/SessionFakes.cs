@@ -76,7 +76,7 @@ internal sealed class FakeSessionRepository : ISessionRepository
         throw new NotSupportedException();
 
     public Task<IReadOnlyList<BrowserSession>> ListFinishedBeforeAsync(DateTimeOffset cutoff, int limit, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Where(s => s.EndedAt < cutoff && s.Cleanup != CleanupState.Pending).ToList());
+        Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Where(s => s.EndedAt < cutoff && s.Cleanup != CleanupState.Pending && Artifacts.All(a => a.SessionId != s.Id)).ToList());
 
     public void Remove(BrowserSession session) => Sessions.Remove(session);
 

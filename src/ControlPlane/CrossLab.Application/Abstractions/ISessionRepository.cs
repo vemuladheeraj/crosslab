@@ -46,7 +46,7 @@ public interface ISessionRepository
 
     Task<SessionStatistics> GetStatisticsAsync(DateTimeOffset since, CancellationToken cancellationToken);
 
-    /// <summary>Finished and cleaned up sessions that ended before <paramref name="cutoff"/>, oldest first.</summary>
+    /// <summary>Finished and cleaned up sessions without evidence that ended before <paramref name="cutoff"/>, oldest first.</summary>
     Task<IReadOnlyList<BrowserSession>> ListFinishedBeforeAsync(DateTimeOffset cutoff, int limit, CancellationToken cancellationToken);
 
     void Remove(BrowserSession session);

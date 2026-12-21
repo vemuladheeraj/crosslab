@@ -153,7 +153,7 @@ forward it). Scrape the API container on the internal network, or add a `handle 
 | Data | Kept for | Setting |
 |---|---|---|
 | Evidence files | per organization, default 7 days | Organization settings, `Artifacts__RetentionDays` default |
-| Finished sessions, their events, empty test runs | 90 days | `Retention__SessionDays` |
+| Finished sessions, their events, empty test runs | 90 days, or until their evidence is deleted if that is later | `Retention__SessionDays` |
 | Audit events | 365 days | `Retention__AuditDays` (minimum 30) |
 | Expired sign-ins, reset links, invitations | removed a day after expiry | — |
 

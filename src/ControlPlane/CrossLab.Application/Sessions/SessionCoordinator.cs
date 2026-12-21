@@ -105,6 +105,7 @@ public sealed class SessionCoordinator(
         if (placement.Node is { } node)
         {
             session.Allocate(node.Id, now);
+            session.RecordNode(node.AgentVersion, $"{node.OperatingSystem} {node.Architecture}");
             return await SaveStateAsync(session, cancellationToken).ConfigureAwait(false);
         }
 

@@ -18,16 +18,12 @@ public sealed class SessionService(
     INodeGateway gateway,
     ArtifactService artifacts,
     ProjectService projects,
+    TemplateService templates,
     AuditTrail audit,
     AccessContext access,
     IOptions<SessionOptions> options,
     TimeProvider clock)
 {
-    private const double MinCpu = 0.5;
-    private const double MaxCpu = 8;
-    private const int MinMemoryMb = 1024;
-    private const int MaxMemoryMb = 16 * 1024;
-
     private const string SharedNodeName = "shared node";
 
     private static readonly Error NotFound = Error.NotFound("The session");
@@ -65,42 +61,30 @@ public sealed class SessionService(
             return new CreateSessionResult(null, errors);
         }
 
-        var isAndroid = string.Equals(request.EnvironmentId, BrowserSession.AndroidEnvironmentId, StringComparison.OrdinalIgnoreCase);
-        BrowserEnvironment? env = null;
-        if (isAndroid)
+        string? template = null;
+        if (!string.IsNullOrWhiteSpace(request.Template))
         {
-            await ValidateAndroidAsync(request, errors, cancellationToken).ConfigureAwait(false);
-        }
-        else if (!_options.Environments.TryGetValue(request.EnvironmentId ?? string.Empty, out env))
-        {
-            errors[nameof(request.EnvironmentId)] = ["Unknown environment."];
+            if (await templates.ResolveAsync(request.Template, cancellationToken).ConfigureAwait(false) is not { } found)
+            {
+                errors[nameof(request.Template)] = [$"There is no template or version named '{request.Template}'."];
+                return new CreateSessionResult(null, errors);
+            }
+
+            template = $"{found.Name}@{found.Version}";
+            request = SessionRequestRules.Apply(found.Definition, request);
         }
 
-        if (!Enum.TryParse<SessionMode>(request.Mode, ignoreCase: true, out var mode) || !Enum.IsDefined(mode))
+        SessionRequestRules.Check(request, _options, errors);
+        var isAndroid = SessionRequestRules.IsAndroid(request.EnvironmentId);
+        var env = isAndroid ? null : _options.Environments.GetValueOrDefault(request.EnvironmentId ?? string.Empty);
+        if (isAndroid && errors.Count == 0)
         {
-            errors[nameof(request.Mode)] = ["Mode must be Manual or Automated."];
+            await CheckDeviceAsync(request, errors, cancellationToken).ConfigureAwait(false);
         }
 
+        _ = Enum.TryParse<SessionMode>(request.Mode, ignoreCase: true, out var mode);
         var timeout = request.TimeoutMinutes ?? _options.DefaultTimeoutMinutes;
-        if (timeout < 1 || timeout > _options.MaxTimeoutMinutes)
-        {
-            errors[nameof(request.TimeoutMinutes)] = [$"Timeout must be between 1 and {_options.MaxTimeoutMinutes} minutes."];
-        }
-
-        if (request.Cpu is { } cpu && !(cpu >= MinCpu && cpu <= MaxCpu))
-        {
-            errors[nameof(request.Cpu)] = [$"CPU must be between {MinCpu} and {MaxCpu}."];
-        }
-
-        if (request.MemoryMb is < MinMemoryMb or > MaxMemoryMb)
-        {
-            errors[nameof(request.MemoryMb)] = [$"Memory must be between {MinMemoryMb} and {MaxMemoryMb} MB."];
-        }
-
-        if (env is not null && ParseEngine(env.Engine) == SessionEngine.Playwright && mode == SessionMode.Manual)
-        {
-            errors[nameof(request.Mode)] = ["Playwright environments support Automated mode only."];
-        }
+        var settings = request.Settings.ToDomain();
 
         TestRun? run = null;
         if (request.TestRunId is { } runId)
@@ -123,20 +107,6 @@ public sealed class SessionService(
         }
 
         var profile = NetworkProfiles.Find(request.NetworkProfile);
-        if (!string.IsNullOrWhiteSpace(request.NetworkProfile) && profile is null)
-        {
-            errors[nameof(request.NetworkProfile)] = [$"Choose from: {string.Join(", ", NetworkProfiles.All.Select(p => p.Name))}."];
-        }
-        else if ((profile is not null || request.CaptureNetwork) && env is not null && !SupportsNetworkTools(env))
-        {
-            errors[nameof(request.NetworkProfile)] =
-                ["Network profiles and request logs need Chrome or Edge with WebDriver. Playwright clients can use their own routing and HAR recording."];
-        }
-        else if (request.CaptureNetwork && isAndroid)
-        {
-            errors[nameof(request.CaptureNetwork)] = ["Request logs are available for Chrome and Edge only."];
-        }
-
         if (errors.Count > 0 || (env is null && !isAndroid))
         {
             return new CreateSessionResult(null, errors);
@@ -152,8 +122,8 @@ public sealed class SessionService(
         var engine = env is null ? SessionEngine.Android : ParseEngine(env.Engine);
         var now = clock.GetUtcNow();
         var token = NodeSecrets.Generate();
-        if (env is not null && mode == SessionMode.Automated && !request.RecordVideo
-            && await ClaimWarmAsync(request, env, project.Value!, profile, timeout, token, now, cancellationToken).ConfigureAwait(false) is { } warm)
+        if (env is not null && mode == SessionMode.Automated && !request.RecordVideo && settings is null
+            && await ClaimWarmAsync(request, env, project.Value!, profile, template, timeout, token, now, cancellationToken).ConfigureAwait(false) is { } warm)
         {
             return new CreateSessionResult(await DescribeNewAsync(warm, token, cancellationToken).ConfigureAwait(false), null);
         }
@@ -173,7 +143,8 @@ public sealed class SessionService(
                 testName: request.TestName,
                 tags: request.Tags))
             .OwnedBy(organizationId, project.Value!.Id, access.UserId, access.ApiKeyId)
-            .WithDiagnostics(request.CaptureNetwork, profile?.Name);
+            .WithDiagnostics(request.CaptureNetwork, profile?.Name)
+            .WithSettings(settings, template);
         sessions.Add(session);
         sessions.RecordState(session, now, "Session requested.");
         session.Enqueue(now);
@@ -185,12 +156,9 @@ public sealed class SessionService(
         return new CreateSessionResult(await DescribeNewAsync(session, token, cancellationToken).ConfigureAwait(false), null);
     }
 
-    private static bool SupportsNetworkTools(BrowserEnvironment env) =>
-        ParseEngine(env.Engine) == SessionEngine.Selenium && env.Browser is "chrome" or "edge";
-
     /// <summary>Hands over a browser that was started in advance, if one matches the request exactly.</summary>
     private async Task<BrowserSession?> ClaimWarmAsync(
-        CreateSessionRequest request, BrowserEnvironment env, Domain.Identity.Project project, NetworkProfile? profile,
+        CreateSessionRequest request, BrowserEnvironment env, Domain.Identity.Project project, NetworkProfile? profile, string? template,
         int timeout, string token, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if ((request.Cpu ?? env.Cpu) != env.Cpu || (request.MemoryMb ?? env.MemoryMb) != env.MemoryMb
@@ -207,7 +175,7 @@ public sealed class SessionService(
         warm.Claim(
             project.Id, access.UserId, access.ApiKeyId, NodeSecrets.Hash(token), timeout,
             request.TestRunId, request.TestName, request.Tags, now);
-        warm.WithDiagnostics(request.CaptureNetwork, profile?.Name);
+        warm.WithDiagnostics(request.CaptureNetwork, profile?.Name).WithSettings(null, template);
         sessions.RecordState(warm, now, "Claimed a browser from the warm pool.");
         audit.Record("session.create", "session", warm.Id, $"{warm.EnvironmentId}, warm");
         try
@@ -250,39 +218,17 @@ public sealed class SessionService(
         return new CreateSessionResponse(dto, token, webDriverUrl, playwrightUrl);
     }
 
-    private async Task ValidateAndroidAsync(
+    private async Task CheckDeviceAsync(
         CreateSessionRequest request, Dictionary<string, string[]> errors, CancellationToken cancellationToken)
     {
-        if (!string.Equals(request.Mode, nameof(SessionMode.Automated), StringComparison.OrdinalIgnoreCase))
-        {
-            errors[nameof(request.Mode)] = ["Android sessions support Automated mode only."];
-        }
-
-        if (request.AvdName is not { } name || !IsValidAvdName(name))
-        {
-            errors[nameof(request.AvdName)] = ["Give the name of an AVD: letters, digits, '.', '_' or '-', at most 63 characters."];
-            return;
-        }
-
         var cpu = request.Cpu ?? _options.AndroidCpu;
-        if (cpu != Math.Floor(cpu))
-        {
-            errors[nameof(request.Cpu)] = ["An emulator needs a whole number of CPU cores."];
-            return;
-        }
-
         var memory = request.MemoryMb ?? _options.AndroidMemoryMb;
         var all = await UsableNodesAsync(cancellationToken).ConfigureAwait(false);
-        if (!all.Any(n => SessionScheduler.IsAndroidCompatible(n, name, cpu, memory)))
+        if (!all.Any(n => SessionScheduler.IsAndroidCompatible(n, request.AvdName!, cpu, memory)))
         {
             errors[nameof(request.AvdName)] = ["No online Android-ready node offers this AVD with the requested resources."];
         }
     }
-
-    private static bool IsValidAvdName(string name) =>
-        name.Length is > 0 and <= BrowserSession.MaxAvdNameLength
-        && char.IsAsciiLetterOrDigit(name[0])
-        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
     public async Task<IReadOnlyList<SessionDto>> ListFilteredAsync(SessionQuery query, CancellationToken cancellationToken)
     {
@@ -290,7 +236,7 @@ public sealed class SessionService(
         SessionState? state = Enum.TryParse<SessionState>(query.State, ignoreCase: true, out var s) && Enum.IsDefined(s) ? s : null;
         SessionEngine? engine = Enum.TryParse<SessionEngine>(query.Engine, ignoreCase: true, out var e) && Enum.IsDefined(e) ? e : null;
         var limit = Math.Clamp(query.Limit <= 0 ? 200 : query.Limit, 1, 500);
-        var list = await sessions.ListFilteredAsync(state, query.Browser, engine, query.TestRunId, query.ProjectId, limit, cancellationToken).ConfigureAwait(false);
+        var list = await sessions.ListFilteredAsync(state, query.Browser, engine, query.TestRunId, query.ProjectId, limit, cancellationToken, query.Before?.ToUniversalTime()).ConfigureAwait(false);
         var names = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(n => n.Id, n => n.Name);
         return list.Select(item => item.ToDto(item.NodeId is { } id ? names.GetValueOrDefault(id, SharedNodeName) : null) with { CanControl = access.CanControl(item) })
             .ToList();

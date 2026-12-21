@@ -102,6 +102,46 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Agents_use_templates_results_diagnostics_and_reservations()
+    {
+        using var owner = _factory.CreateClient();
+        (await owner.PutAsJsonAsync($"{ApiRoutes.Templates}/tokyo", new { environmentId = "chrome", settings = new { timeZone = "Asia/Tokyo" } })).EnsureSuccessStatusCode();
+        using var agent = await KeyClientAsync("sessions:view", "sessions:create", "nodes:view", "runs:view", "runs:write", "reservations:view", "reservations:create");
+        Assert.Contains(((await ToolAsync(agent, "list_templates")).AsArray()), t => t!["name"]!.GetValue<string>() == "tokyo");
+        var started = await ToolAsync(agent, "start_session_from_template", new JsonObject { ["template"] = "tokyo@1" });
+        Assert.Equal("tokyo@1", started["session"]!["configuration"]!["template"]!.GetValue<string>());
+        Assert.Contains("nowhere", await ToolErrorAsync(agent, "start_session_from_template", new JsonObject { ["template"] = "nowhere" }), StringComparison.Ordinal);
+        Assert.NotNull(await ToolAsync(agent, "diagnose"));
+
+        var runs = new List<Guid>();
+        foreach (var failure in new[] { string.Empty, "<failure message='boom'/>" })
+        {
+            var run = await agent.PostAsJsonAsync(ApiRoutes.Runs, new CreateTestRunRequest("nightly")).ReadAsync<TestRunDto>();
+            using var report = new StringContent($"<testsuite name='s'><testcase name='a'>{failure}</testcase></testsuite>", Encoding.UTF8, "application/xml");
+            (await agent.PostAsync($"{ApiRoutes.Runs}/{run.Id}/results", report)).EnsureSuccessStatusCode();
+            runs.Add(run.Id);
+        }
+
+        Assert.Contains("boom", (await ToolAsync(agent, "get_test_results", new JsonObject { ["testRunId"] = runs[1], ["outcome"] = "Failed" })).ToJsonString(), StringComparison.Ordinal);
+        Assert.Single((await ToolAsync(agent, "compare_test_runs", new JsonObject { ["baseRunId"] = runs[0], ["headRunId"] = runs[1] }))["newFailures"]!.AsArray());
+        Assert.Empty((await ToolAsync(agent, "list_reservations")).AsArray());
+        Assert.NotEmpty(await ToolErrorAsync(agent, "reserve_android_device", new JsonObject { ["nodeId"] = Guid.NewGuid(), ["avdName"] = "x" }));
+        Assert.NotEmpty(await ToolErrorAsync(agent, "cancel_reservation", new JsonObject { ["reservationId"] = Guid.NewGuid() }));
+
+        using var reader = await KeyClientAsync("runs:view");
+        foreach (var (tool, scope) in new[] { ("diagnose", "nodes:view"), ("list_templates", "sessions:view"), ("list_reservations", "reservations:view") })
+        {
+            Assert.Contains(scope, await ToolErrorAsync(reader, tool), StringComparison.Ordinal);
+        }
+
+        // Another organization sees neither the template nor the results.
+        var (stranger, _) = await _factory.AddOutsiderAsync();
+        using var strangerKey = await KeyClientAsync(stranger, "sessions:view", "sessions:create", "runs:view");
+        Assert.DoesNotContain((await ToolAsync(strangerKey, "list_templates")).AsArray(), t => t!["name"]!.GetValue<string>() == "tokyo");
+        Assert.Contains("Not found", await ToolErrorAsync(strangerKey, "get_test_results", new JsonObject { ["testRunId"] = runs[1] }), StringComparison.Ordinal);
+    }
+
     private async Task<HttpClient> KeyClientAsync(params string[] scopes)
     {
         using var owner = _factory.CreateClient();

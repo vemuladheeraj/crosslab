@@ -12,13 +12,19 @@ import type {
   CreateSessionRequest,
   CreateSessionResponse,
   CreateTestRunRequest,
+  DiagnosticsDto,
   EnvironmentDto,
   HealthReport,
+  ImportResultsResponse,
   NodeDto,
+  SaveTemplateRequest,
   SessionConnectionDto,
   SessionDto,
   SessionEventDto,
   SystemInfoDto,
+  TemplateDto,
+  TestResultPageDto,
+  TestRunComparisonDto,
   TestRunDetailDto,
   TestRunDto,
 } from './types'
@@ -84,13 +90,28 @@ export interface SessionFilters {
   testRunId?: string
 }
 
-function buildQuery(filters?: SessionFilters): string {
-  if (!filters) return ''
+export interface RunFilters {
+  status?: string
+  branch?: string
+  search?: string
+  before?: string
+  limit?: number
+}
+
+export interface ResultFilters {
+  outcome?: string
+  category?: string
+  search?: string
+  offset?: number
+  limit?: number
+}
+
+/** Leaves empty values out. */
+export function buildQuery(filters?: object): string {
   const params = new URLSearchParams()
-  if (filters.state) params.set('state', filters.state)
-  if (filters.browser) params.set('browser', filters.browser)
-  if (filters.engine) params.set('engine', filters.engine)
-  if (filters.testRunId) params.set('testRunId', filters.testRunId)
+  for (const [name, value] of Object.entries(filters ?? {})) {
+    if (value !== undefined && value !== '') params.set(name, String(value))
+  }
   const q = params.toString()
   return q ? `?${q}` : ''
 }
@@ -136,11 +157,31 @@ export const api = {
     sendJson<AndroidDeviceSettingsResultDto>('PUT', `${sessionPath(id)}/android/device`, request),
   saveAndroidUi: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/android/ui`),
   stopAndroidRecording: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/android/recording/stop`),
-  runs: (signal?: AbortSignal) => getJson<TestRunDto[]>('/api/v1/runs', signal),
+  runs: (signal?: AbortSignal, filters?: RunFilters) => getJson<TestRunDto[]>(`/api/v1/runs${buildQuery(filters)}`, signal),
   run: (id: string, signal?: AbortSignal) => getJson<TestRunDetailDto>(runPath(id), signal),
   createRun: (request: CreateTestRunRequest) => postJson<TestRunDto>('/api/v1/runs', request),
   completeRun: (id: string, request?: CompleteTestRunRequest) =>
     postJson<TestRunDto>(`${runPath(id)}/complete`, request),
+  results: (id: string, filters: ResultFilters, signal?: AbortSignal) =>
+    getJson<TestResultPageDto>(`${runPath(id)}/results${buildQuery(filters)}`, signal),
+  importResults: async (id: string, file: File): Promise<ImportResultsResponse> => {
+    const response = await request(`${runPath(id)}/results${buildQuery({ fileName: file.name })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    })
+    const data: unknown = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(describeProblem(response.status, data))
+    return data as ImportResultsResponse
+  },
+  compareRuns: (base: string, head: string, signal?: AbortSignal) =>
+    getJson<TestRunComparisonDto>(`${runPath(head)}/compare/${encodeURIComponent(base)}`, signal),
+  templates: (signal?: AbortSignal) => getJson<TemplateDto[]>('/api/v1/templates', signal),
+  saveTemplate: (name: string, body: SaveTemplateRequest) =>
+    sendJson<TemplateDto>('PUT', `/api/v1/templates/${encodeURIComponent(name)}`, body),
+  deleteTemplate: (name: string) => deleteJson<unknown>(`/api/v1/templates/${encodeURIComponent(name)}`),
+  diagnostics: (signal?: AbortSignal) => getJson<DiagnosticsDto>('/api/v1/diagnostics', signal),
+  supportBundleUrl: () => withOrganization('/api/v1/diagnostics/bundle'),
   artifactUrl: (sessionId: string, artifactId: string) =>
     withOrganization(`${sessionPath(sessionId)}/artifacts/${encodeURIComponent(artifactId)}`),
 }

@@ -11,5 +11,6 @@
 ## Checklist
 
 - [ ] New EF model changes have a migration
-- [ ] Docs updated (README / docs/) if behaviour or setup changed
+- [ ] Docs and `CHANGELOG.md` updated if users notice the change
+- [ ] OpenAPI document and SDK types regenerated if the API changed ([how](../CONTRIBUTING.md#changing-the-api))
 - [ ] No secrets, tokens or machine-specific paths committed

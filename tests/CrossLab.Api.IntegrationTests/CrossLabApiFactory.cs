@@ -32,6 +32,9 @@ public sealed class CrossLabApiFactory : WebApplicationFactory<Program>
     private static readonly string? Postgres = Environment.GetEnvironmentVariable("CROSSLAB_TEST_POSTGRES");
     private readonly string _databaseName = $"crosslab-tests-{Guid.NewGuid()}";
 
+    /// <summary>Replaces <see cref="SetupToken"/>. Has to be set before the first request.</summary>
+    public string? InstallationToken { get; set; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -40,7 +43,7 @@ public sealed class CrossLabApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:MigrateOnStartup", "true");
         builder.UseSetting("Sessions:CoordinatorEnabled", "false");
         builder.UseSetting("Artifacts:Directory", _artifacts);
-        builder.UseSetting("Auth:SetupToken", SetupToken);
+        builder.UseSetting("Auth:SetupToken", InstallationToken ?? SetupToken);
         builder.UseSetting("Auth:Registration", "Open");
         builder.UseSetting("RateLimits:CredentialsPerMinute", "1000");
 
@@ -123,13 +126,29 @@ public sealed class CrossLabApiFactory : WebApplicationFactory<Program>
         }
     }
 
-    protected override void Dispose(bool disposing)
+    /// <summary>The base class stops the server before it calls <see cref="Dispose(bool)"/>, which is too late for the database.</summary>
+    public override async ValueTask DisposeAsync()
     {
-        if (disposing && !_dropped && Postgres is not null)
+        DropDatabase();
+        await base.DisposeAsync();
+        GC.SuppressFinalize(this);
+    }
+
+    private void DropDatabase()
+    {
+        if (!_dropped && Postgres is not null)
         {
-            _dropped = true; // Dispose runs more than once.
+            _dropped = true; // Disposing runs more than once.
             using var scope = Services.CreateScope();
             scope.ServiceProvider.GetRequiredService<CrossLabDbContext>().Database.EnsureDeleted();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            DropDatabase();
         }
 
         base.Dispose(disposing);

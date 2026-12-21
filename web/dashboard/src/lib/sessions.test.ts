@@ -65,6 +65,8 @@ describe('session helpers', () => {
     expect(parseRoute('#/sessions/abc')).toEqual({ page: 'session', id: 'abc' })
     expect(parseRoute('#/new/chrome')).toEqual({ page: 'new', environmentId: 'chrome' })
     expect(parseRoute('#/runs')).toEqual({ page: 'runs' })
+    expect(parseRoute('#/start')).toEqual({ page: 'start' })
+    expect(parseRoute('#/runs/b/compare/a')).toEqual({ page: 'compare', id: 'b', base: 'a' })
     expect(parseRoute('#/runs/run-1')).toEqual({ page: 'run', id: 'run-1' })
   })
 

@@ -47,7 +47,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
     }
 });
-builder.Services.AddOpenApi();
+builder.Services.AddCrossLabOpenApi();
 builder.Services.AddCrossLabMcp();
 
 var app = builder.Build();
@@ -65,10 +65,8 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", defaultValue: false)
     await app.Services.InitializeDatabaseAsync();
 }
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi().Allow(AccessKind.Public);
-}
+// Signed-in people and keys only, so that an installation does not describe itself to everybody.
+app.MapOpenApi().Allow(app.Environment.IsDevelopment() ? AccessKind.Public : AccessKind.SignedIn);
 
 app.MapHealthEndpoints();
 app.MapMetricsEndpoints();
@@ -79,6 +77,7 @@ app.MapNodeEndpoints();
 app.MapSessionEndpoints();
 app.MapAndroidSessionEndpoints();
 app.MapTestRunEndpoints();
+app.MapOperationsEndpoints();
 app.MapWebDriverGateway();
 app.MapPlaywrightGateway();
 app.MapCrossLabMcp();

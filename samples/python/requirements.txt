@@ -1,0 +1,4 @@
+# In your own project: crosslab-client==0.2.0
+../../sdk/python
+pytest==9.2.0
+selenium==4.55.0

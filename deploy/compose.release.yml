@@ -1,0 +1,22 @@
+# Uses the published images of one release instead of building from source.
+#
+#   CROSSLAB_VERSION=0.2.0 docker compose -f docker-compose.yml -f deploy/compose.release.yml up -d
+#
+# With HTTPS, put deploy/compose.production.yml between the two. "crosslab setup" writes all of this to .env.
+
+services:
+  api:
+    build: !reset null
+    image: ${CROSSLAB_IMAGE_PREFIX:-ghcr.io/vemuladheeraj}/crosslab-api:${CROSSLAB_VERSION:?Set CROSSLAB_VERSION}
+
+  dashboard:
+    build: !reset null
+    image: ${CROSSLAB_IMAGE_PREFIX:-ghcr.io/vemuladheeraj}/crosslab-dashboard:${CROSSLAB_VERSION}
+
+  node-agent:
+    build: !reset null
+    image: ${CROSSLAB_IMAGE_PREFIX:-ghcr.io/vemuladheeraj}/crosslab-node-agent:${CROSSLAB_VERSION}
+
+  egress-proxy:
+    build: !reset null
+    image: ${CROSSLAB_IMAGE_PREFIX:-ghcr.io/vemuladheeraj}/crosslab-egress-proxy:${CROSSLAB_VERSION}

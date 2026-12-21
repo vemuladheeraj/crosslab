@@ -1,0 +1,163 @@
+name: Release
+
+# A tag v1.2.3 builds and tests the release and prepares a draft on GitHub, which a person reviews and publishes.
+# Started by hand, it is a rehearsal: it builds everything and publishes nothing.
+# Images and packages are published only for a tag, and only where the repository's settings turn it on:
+#   variables PUBLISH_IMAGES, PUBLISH_NUGET, PUBLISH_NPM, PUBLISH_PYPI = true
+#   secrets   NUGET_API_KEY, NPM_TOKEN, PYPI_TOKEN, in an environment named "release"
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - id: version
+        name: Read the version and compare it with the tag
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the version is $version."; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in *-*) echo prerelease=true ;; *) echo prerelease=false ;; esac >> "$GITHUB_OUTPUT"
+      - run: pip install "build>=1.2,<2"
+      - name: Build the programs and packages
+        shell: pwsh
+        run: ./scripts/release.ps1 -Output artifacts/release
+      - name: Try the installer with the built files
+        env:
+          CROSSLAB_VERSION: ${{ steps.version.outputs.version }}
+          CROSSLAB_INSTALL_DIR: ${{ runner.temp }}/bin
+        run: |
+          (cd artifacts/release && sha256sum --check --strict SHA256SUMS)
+          CROSSLAB_DOWNLOAD_URL="file://$PWD/artifacts/release" sh scripts/install.sh
+          "$CROSSLAB_INSTALL_DIR/crosslab" version
+      - name: Take the release notes from the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## /{ on = index($0, "[" v "]") > 0; next } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "::error::CHANGELOG.md has no section [$VERSION]."; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            artifacts/release
+            notes.md
+
+  images:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [api, dashboard, node-agent, egress-proxy]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image, and push it when that is turned on
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/crosslab-${{ matrix.image }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PUSH: ${{ github.ref_type == 'tag' && vars.PUBLISH_IMAGES == 'true' }}
+          TOKEN: ${{ github.token }}
+        run: |
+          image=${IMAGE,,}
+          docker build --file "deploy/docker/${{ matrix.image }}.Dockerfile" --tag "$image:$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" .
+          if [ "$PUSH" = true ]; then
+            echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            docker push "$image:$VERSION"
+          fi
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [build, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+      - name: Prepare a draft release. A person publishes it.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --prerelease="$PRERELEASE" --title "CrossLab ${GITHUB_REF_NAME#v}" --notes-file notes.md
+
+  packages:
+    if: github.ref_type == 'tag'
+    needs: [build, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+      - uses: actions/setup-dotnet@v6
+        if: vars.PUBLISH_NUGET == 'true'
+        with:
+          dotnet-version: "10.0.x"
+      - name: NuGet
+        if: vars.PUBLISH_NUGET == 'true'
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: dotnet nuget push "artifacts/release/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+      - uses: actions/setup-node@v7
+        if: vars.PUBLISH_NPM == 'true'
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: npm
+        if: vars.PUBLISH_NPM == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish artifacts/release/crosslab-client-*.tgz --access public
+      - name: PyPI
+        if: vars.PUBLISH_PYPI == 'true'
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          pip install "twine>=6,<7"
+          twine upload artifacts/release/crosslab_client-*

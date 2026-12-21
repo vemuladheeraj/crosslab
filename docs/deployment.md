@@ -3,6 +3,12 @@
 ## Production Compose
 
 ```powershell
+crosslab setup --profile production --domain crosslab.example.com
+```
+
+It does all of the following ([installation](installation.md)). To do it by hand instead:
+
+```powershell
 .\scripts\new-production-secrets.ps1
 # .env: CROSSLAB_DOMAIN=crosslab.example.com  CROSSLAB_ALLOWED_HOSTS=crosslab.example.com;api
 docker compose -f docker-compose.yml -f deploy/compose.production.yml up -d --build
@@ -19,7 +25,8 @@ docker compose -f docker-compose.yml -f deploy/compose.production.yml up -d --bu
 | Logs | text | JSON lines on stdout (`docker compose logs`, or any log shipper) |
 | Restart | node agent only | every service |
 
-Change the subnet in both places in the overlay if it collides with your networks. To use your own
+Set `CROSSLAB_SUBNET` in `.env` if it collides with your networks. `CROSSLAB_HTTP_PORT` and `CROSSLAB_HTTPS_PORT` change the ports, and
+`CROSSLAB_TLS="tls internal"` uses a private authority instead of a public certificate. To use your own
 reverse proxy instead of Caddy, forward everything to the dashboard container, keep WebSocket upgrades,
 set a read timeout of at least an hour, and add the proxy's network to `Proxy__TrustedNetworks__0`.
 
@@ -30,7 +37,7 @@ token from `deploy/secrets/setup_token`. Further people need an invitation (regi
 **Nodes.** The overlay's node agent pairs with the registration token. Other hosts can pair with a
 one-time code from the Nodes page instead (see [linux-node.md](linux-node.md)).
 
-## Clean installation, step by step
+## Clean installation by hand, step by step
 
 Tested from an empty copy of the repository on Docker Desktop. You need Docker with Compose, a DNS name that
 points at the host, and ports 80 and 443 open.
@@ -154,6 +161,9 @@ The retention job runs hourly and works per organization. Deleting an organizati
 removing members and revoking keys and nodes stops all access to it.
 
 ## Backup and restore
+
+`crosslab backup`, `crosslab restore <backup>` and `crosslab upgrade` do this for an installation made by `crosslab setup`
+([upgrading](upgrading.md)). The scripts do it for any other:
 
 ```powershell
 .\scripts\backup.ps1 -ComposeFiles docker-compose.yml,deploy/compose.production.yml -Output D:\backups

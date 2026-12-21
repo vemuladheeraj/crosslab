@@ -23,6 +23,9 @@ public static class Permissions
     /// <summary>The same for sessions owned by others in projects the actor can see.</summary>
     public const string SessionsControlAny = "sessions:control-any";
 
+    /// <summary>Save and delete the organization's session templates. Using them needs only <c>sessions:create</c>.</summary>
+    public const string TemplatesManage = "templates:manage";
+
     public const string RunsView = "runs:view";
     public const string RunsWrite = "runs:write";
     public const string NodesView = "nodes:view";
@@ -46,7 +49,7 @@ public static class Permissions
 
     private static readonly string[] Tester = [.. Viewer, SessionsCreate, SessionsControl, RunsWrite, ReservationsCreate];
 
-    private static readonly string[] Developer = [.. Tester, SessionsControlAny, ApiKeysCreate];
+    private static readonly string[] Developer = [.. Tester, SessionsControlAny, TemplatesManage, ApiKeysCreate];
 
     private static readonly string[] Admin =
         [.. Developer, NodesManage, ReservationsManage, ProjectsManage, MembersManage, ApiKeysManage, AuditView, OrganizationManage];
@@ -68,7 +71,7 @@ public static class Permissions
     public static readonly FrozenSet<string> ApiKeyScopes = new[]
     {
         SessionsView, SessionsCreate, SessionsControl, SessionsControlAny, RunsView, RunsWrite,
-        NodesView, NodesManage, ReservationsView, ReservationsCreate, ProjectsView,
+        NodesView, NodesManage, ReservationsView, ReservationsCreate, ProjectsView, TemplatesManage,
     }.ToFrozenSet(StringComparer.Ordinal);
 
     public static FrozenSet<string> For(OrganizationRole role) => ByRole[role];

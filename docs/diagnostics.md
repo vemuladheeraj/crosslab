@@ -1,5 +1,7 @@
 # Debugging and network diagnostics
 
+> For problems with the installation itself, use `crosslab doctor` or the dashboard's **Diagnostics** page. This page is about debugging the pages and apps that you test.
+
 What CrossLab records and lets you change while a session runs, and what it deliberately does not do.
 Status labels: **live validated** (seen working on real browsers or a real emulator), **tested**
 (automated tests only), **not built**.

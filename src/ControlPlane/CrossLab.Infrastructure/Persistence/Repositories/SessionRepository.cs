@@ -22,9 +22,15 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
         Guid? testRunId,
         Guid? projectId,
         int limit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTimeOffset? before = null)
     {
         var query = db.Sessions.AsNoTracking().AsQueryable();
+        if (before is { } cursor)
+        {
+            query = query.Where(s => s.CreatedAt < cursor);
+        }
+
         if (state is { } st)
         {
             query = query.Where(s => s.State == st);
@@ -148,13 +154,6 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
 
     public Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken) =>
         db.TestRuns.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
-
-    public async Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken) =>
-        await db.TestRuns.AsNoTracking()
-            .OrderByDescending(r => r.StartedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
 
     public async Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken) =>
         await db.Sessions.AsNoTracking()

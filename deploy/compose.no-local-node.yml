@@ -1,0 +1,9 @@
+# For installations whose sessions run on other hosts only: this host starts no node agent.
+# Other hosts join with a pairing code: "crosslab nodes pair", or Nodes in the dashboard.
+
+services:
+  node-agent:
+    profiles: ["local-node"]
+
+  egress-proxy:
+    profiles: ["local-node"]

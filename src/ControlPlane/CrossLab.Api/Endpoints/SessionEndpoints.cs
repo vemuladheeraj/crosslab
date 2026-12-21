@@ -1,14 +1,14 @@
-using CrossLab.Application.Abstractions;
-using CrossLab.Infrastructure.Gateway;
 using CrossLab.Api.Access;
 using CrossLab.Api.Gateway;
-using CrossLab.Application.Nodes;
 using CrossLab.Application;
+using CrossLab.Application.Abstractions;
+using CrossLab.Application.Nodes;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Identity;
 using CrossLab.Domain.Sessions;
+using CrossLab.Infrastructure.Gateway;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -26,18 +26,24 @@ internal static class SessionEndpoints
 
         var group = app.MapGroup(ApiRoutes.Sessions).WithTags("Sessions");
         group.MapGet("/", ListAsync).WithName("ListSessions").Require(Permissions.SessionsView);
-        group.MapPost("/", CreateAsync).WithName("CreateSession").Require(Permissions.SessionsCreate);
+        group.MapPost("/", CreateAsync).WithName("CreateSession").Require(Permissions.SessionsCreate)
+            .Produces<CreateSessionResponse>(StatusCodes.Status201Created);
         group.MapGet("/{id:guid}", GetAsync).WithName("GetSession").Require(Permissions.SessionsView);
-        group.MapPut("/{id:guid}/network", SetNetworkAsync).WithName("SetSessionNetwork").Require(Permissions.SessionsControl);
+        group.MapPut("/{id:guid}/network", SetNetworkAsync).WithName("SetSessionNetwork").Require(Permissions.SessionsControl)
+            .Produces<SessionDto>();
         group.MapPost("/{id:guid}/stop", StopAsync).WithName("StopSession").Require(Permissions.SessionsControl);
         group.MapGet("/{id:guid}/events", ListEventsAsync).WithName("ListSessionEvents").Require(Permissions.SessionsView);
         group.MapGet("/{id:guid}/artifacts", ListArtifactsAsync).WithName("ListSessionArtifacts").Require(Permissions.SessionsView);
         group.MapPost("/{id:guid}/artifacts", UploadClientArtifactAsync)
             .WithName("UploadSessionArtifact").Require(Permissions.SessionsControl)
+            .Accepts<Stream>("application/octet-stream", "*/*").Produces<ArtifactDto>()
             .WithMetadata(new RequestSizeLimitAttribute(500L * 1024 * 1024));
-        group.MapGet("/{id:guid}/artifacts/{artifactId:guid}", DownloadArtifactAsync).WithName("DownloadSessionArtifact").Require(Permissions.SessionsView);
-        group.MapPost("/{id:guid}/screenshots", CaptureScreenshotAsync).WithName("CaptureScreenshot").Require(Permissions.SessionsControl);
-        group.MapGet("/{id:guid}/connection", ConnectAsync).WithName("GetSessionConnection").Require(Permissions.SessionsControl);
+        group.MapGet("/{id:guid}/artifacts/{artifactId:guid}", DownloadArtifactAsync).WithName("DownloadSessionArtifact").Require(Permissions.SessionsView)
+            .Produces<Stream>(StatusCodes.Status200OK, "application/octet-stream");
+        group.MapPost("/{id:guid}/screenshots", CaptureScreenshotAsync).WithName("CaptureScreenshot").Require(Permissions.SessionsControl)
+            .Produces<ArtifactDto>();
+        group.MapGet("/{id:guid}/connection", ConnectAsync).WithName("GetSessionConnection").Require(Permissions.SessionsControl)
+            .Produces<SessionConnectionDto>();
         group.MapGet("/{id:guid}/viewer", ViewAsync).ExcludeFromDescription().Allow(AccessKind.OwnSecret);
 
         app.MapPost($"{ApiRoutes.Nodes}/{{id:guid}}/sessions/sync", SyncAsync)
@@ -59,8 +65,9 @@ internal static class SessionEndpoints
         Guid? testRunId = null,
         int limit = 200,
         Guid? projectId = null,
+        DateTimeOffset? before = null,
         CancellationToken ct = default) =>
-        TypedResults.Ok(await sessions.ListFilteredAsync(new SessionQuery(state, browser, engine, testRunId, limit, projectId), ct));
+        TypedResults.Ok(await sessions.ListFilteredAsync(new SessionQuery(state, browser, engine, testRunId, limit, projectId, before), ct));
 
     private static async Task<IResult> CreateAsync(
         CreateSessionRequest request, SessionService sessions, HttpContext http, CancellationToken ct)
@@ -92,7 +99,7 @@ internal static class SessionEndpoints
             : (await sessions.SetNetworkProfileAsync(id, profile, ct)).ToHttp();
     }
 
-    private static async Task<IResult> StopAsync(Guid id, SessionService sessions, CancellationToken ct) =>
+    private static async Task<ApiResult<SessionDto>> StopAsync(Guid id, SessionService sessions, CancellationToken ct) =>
         (await sessions.StopAsync(id, ct)).ToHttp();
 
     private static async Task<Results<Ok<IReadOnlyList<SessionEventDto>>, NotFound>> ListEventsAsync(

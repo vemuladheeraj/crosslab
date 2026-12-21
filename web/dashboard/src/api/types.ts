@@ -88,9 +88,29 @@ export interface EnvironmentDto {
   engine: SessionEngine
 }
 
+/** How a browser is set up. Every value is optional; the server says which environments support which. */
+export interface SessionSettings {
+  screenWidth?: number | null
+  screenHeight?: number | null
+  locale?: string | null
+  timeZone?: string | null
+  variables?: Record<string, string> | null
+}
+
+/** What a session ran with, kept to start a comparable one later. */
+export interface SessionConfigurationDto {
+  image: string | null
+  timeoutMinutes: number
+  template: string | null
+  settings: SessionSettings | null
+  agentVersion: string | null
+  nodeSystem: string | null
+}
+
 export interface CreateSessionRequest {
-  environmentId: string
-  mode: SessionMode
+  /** Not needed with a template. */
+  environmentId?: string
+  mode?: SessionMode
   timeoutMinutes?: number
   cpu?: number
   memoryMb?: number
@@ -103,6 +123,9 @@ export interface CreateSessionRequest {
   projectId?: string
   captureNetwork?: boolean
   networkProfile?: string
+  /** `name` or `name@version`. */
+  template?: string
+  settings?: SessionSettings
 }
 
 export interface AndroidSessionInfo {
@@ -144,6 +167,7 @@ export interface SessionDto {
   networkProfile: string | null
   /** Whether the signed-in caller may stop, drive or change this session. */
   canControl: boolean
+  configuration?: SessionConfigurationDto | null
 }
 
 export interface CreateSessionResponse {
@@ -226,6 +250,7 @@ export interface CreateTestRunRequest {
   commitSha?: string
   externalId?: string
   tags?: string[]
+  projectId?: string
 }
 
 export interface CompleteTestRunRequest {
@@ -248,11 +273,121 @@ export interface TestRunDto {
   completedSessions: number
   failedSessions: number
   activeSessions: number
+  projectId?: string | null
+  /** Null until a report was imported. CrossLab never guesses results. */
+  results?: TestResultCountsDto | null
 }
 
 export interface TestRunDetailDto {
   run: TestRunDto
   sessions: SessionDto[]
+  reports?: TestReportDto[] | null
+}
+
+export type TestOutcome = 'Passed' | 'Failed' | 'Skipped' | 'Other'
+
+export interface TestResultCountsDto {
+  total: number
+  passed: number
+  failed: number
+  skipped: number
+  other: number
+  durationMs: number
+}
+
+export interface TestResultDto {
+  id: string
+  suite: string
+  name: string
+  outcome: TestOutcome
+  durationMs: number | null
+  category: string | null
+  message: string | null
+  details: string | null
+  sessionId: string | null
+}
+
+export interface TestReportDto {
+  id: string
+  format: string
+  fileName: string | null
+  importedAt: string
+  counts: TestResultCountsDto
+}
+
+export interface ImportResultsResponse {
+  report: TestReportDto
+  alreadyImported: boolean
+}
+
+export interface TestResultPageDto {
+  total: number
+  items: TestResultDto[]
+}
+
+export interface TestComparisonItemDto {
+  suite: string
+  name: string
+  baseOutcome: TestOutcome | null
+  headOutcome: TestOutcome | null
+  baseDurationMs: number | null
+  headDurationMs: number | null
+  category: string | null
+  message: string | null
+  sessionId: string | null
+}
+
+export interface TestRunComparisonDto {
+  base: TestRunDto
+  head: TestRunDto
+  newFailures: TestComparisonItemDto[]
+  stillFailing: TestComparisonItemDto[]
+  fixed: TestComparisonItemDto[]
+  added: TestComparisonItemDto[]
+  removed: TestComparisonItemDto[]
+  unchanged: number
+}
+
+export interface SaveTemplateRequest {
+  environmentId: string
+  description?: string | null
+  avdName?: string | null
+  mode?: string | null
+  timeoutMinutes?: number | null
+  cpu?: number | null
+  memoryMb?: number | null
+  recordVideo?: boolean
+  captureNetwork?: boolean
+  networkProfile?: string | null
+  settings?: SessionSettings | null
+}
+
+export interface TemplateDto {
+  name: string
+  version: number
+  /** "organization", or "extension:<id>" for read-only templates of the installation. */
+  source: string
+  definition: SaveTemplateRequest
+  createdAt: string | null
+  createdBy: string | null
+}
+
+export type DiagnosticStatus = 'ok' | 'warning' | 'error' | 'off'
+
+export interface DiagnosticCheckDto {
+  id: string
+  area: string
+  subject: string | null
+  status: DiagnosticStatus
+  summary: string
+  action: string | null
+}
+
+export interface DiagnosticsDto {
+  status: DiagnosticStatus
+  version: string
+  checkedAt: string
+  checks: DiagnosticCheckDto[]
 }
 
 export interface AndroidStreamConnectionDto {

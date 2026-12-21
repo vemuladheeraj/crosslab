@@ -29,8 +29,12 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<ExtensionOptions>().Bind(configuration.GetSection(ExtensionOptions.SectionName));
+        services.AddSingleton<ExtensionCatalogue>();
+
         services.AddOptions<SessionOptions>()
             .Bind(configuration.GetSection(SessionOptions.SectionName))
+            .PostConfigure<ExtensionCatalogue>((options, extensions) => extensions.ApplyTo(options))
             .ValidateDataAnnotations()
             .Validate(
                 o => o.Environments.Values.All(e => e.Browser.Length > 0
@@ -47,7 +51,11 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<ArtifactService>();
         services.AddScoped<SessionService>();
+        services.AddScoped<TemplateService>();
         services.AddScoped<TestRunService>();
+        services.AddScoped<TestResultService>();
+        services.AddScoped<DiagnosticsService>();
+        services.AddScoped<SupportBundleService>();
         services.AddScoped<SessionCoordinator>();
         services.AddScoped<NodeSessionSyncService>();
         services.AddScoped<NodeService>();

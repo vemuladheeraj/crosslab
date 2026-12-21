@@ -10,6 +10,26 @@ internal sealed record CliEnvironment(
     string ConfigDirectory,
     HttpMessageHandler? Handler = null)
 {
+    public Setup.IMachine Machine { get; init; } = new Setup.LocalMachine();
+
+    /// <summary>Where the search for an installation starts.</summary>
+    public string WorkingDirectory { get; init; } = Directory.GetCurrentDirectory();
+
+    /// <summary>Between two looks at something that takes a while.</summary>
+    public TimeSpan Pause { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <returns>The answer, or the suggestion if the person just presses Enter.</returns>
+    public string? Ask(string question, string? suggestion)
+    {
+        Error.Write(suggestion is null ? $"{question}: " : $"{question} [{suggestion}]: ");
+        var answer = Input.ReadLine()?.Trim();
+        return string.IsNullOrEmpty(answer) ? suggestion : answer;
+    }
+
+    /// <summary>False without a terminal: scripts have to say yes with an option.</summary>
+    public bool Confirm(string question) =>
+        InputIsTerminal && (Ask(question + " (y/n)", "n") ?? "n").StartsWith("y", StringComparison.OrdinalIgnoreCase);
+
     public static CliEnvironment FromProcess() => new(
         Console.Out,
         Console.Error,

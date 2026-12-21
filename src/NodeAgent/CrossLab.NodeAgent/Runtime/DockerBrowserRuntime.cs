@@ -66,6 +66,7 @@ public sealed partial class DockerBrowserRuntime(
         List<string> capabilities =
         [
             "docker",
+            SessionSettingsRules.Capability,
             .. _options.Browsers.Select(b => $"browser:{b.ToLowerInvariant()}"),
             .. _options.PlaywrightBrowsers.Select(b => $"playwright:{b.ToLowerInvariant()}"),
         ];
@@ -132,6 +133,11 @@ public sealed partial class DockerBrowserRuntime(
     internal (List<string> Arguments, Dictionary<string, string> Environment) BuildRunCommand(
         SessionAssignment assignment, string secret, int lifetimeSeconds)
     {
+        if (SessionSettingsRules.Validate(assignment.Settings) is { Count: > 0 } problems)
+        {
+            throw new InvalidOperationException($"The session's settings are not allowed: {string.Join(" ", problems.Values)}");
+        }
+
         var id = assignment.SessionId;
         var isPlaywright = IsPlaywright(assignment.Engine);
         var memory = $"{assignment.MemoryMb}m";
@@ -174,6 +180,11 @@ public sealed partial class DockerBrowserRuntime(
             {
                 ["PW_TEST_SCREENSHOT_NO_FONTS_READY"] = "1",
             };
+            if (assignment.Settings?.TimeZone is { } zone)
+            {
+                environment["TZ"] = zone;
+            }
+
             if (_options.Connectivity == ContainerConnectivity.PublishedPort)
             {
                 arguments.AddRange(["--publish", $"127.0.0.1::{PlaywrightPort}"]);
@@ -206,6 +217,7 @@ public sealed partial class DockerBrowserRuntime(
             ["SE_SCREEN_WIDTH"] = "1366",
             ["SE_SCREEN_HEIGHT"] = "768",
         };
+        ApplySettings(assignment.Settings, environment);
 
         if (_options.Connectivity == ContainerConnectivity.PublishedPort)
         {
@@ -224,6 +236,36 @@ public sealed partial class DockerBrowserRuntime(
             "--signal=TERM", "--kill-after=10", lifetimeSeconds.ToString(CultureInfo.InvariantCulture), "/opt/bin/entry_point.sh",
         ]);
         return (arguments, environment);
+    }
+
+    private static void ApplySettings(SessionSettings? settings, Dictionary<string, string> environment)
+    {
+        if (settings is null)
+        {
+            return;
+        }
+
+        if (settings is { ScreenWidth: { } width, ScreenHeight: { } height })
+        {
+            environment["SE_SCREEN_WIDTH"] = width.ToString(CultureInfo.InvariantCulture);
+            environment["SE_SCREEN_HEIGHT"] = height.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (settings.TimeZone is { } zone)
+        {
+            environment["TZ"] = zone;
+        }
+
+        if (settings.Locale is { } locale)
+        {
+            // Chromium on Linux takes its language, and so Accept-Language, from this list.
+            environment["LANGUAGE"] = locale.Replace('-', '_');
+        }
+
+        foreach (var (name, value) in settings.Variables ?? new Dictionary<string, string>())
+        {
+            environment[name] = value;
+        }
     }
 
     public async Task<RuntimeEndpoints?> GetEndpointsAsync(Guid sessionId, CancellationToken cancellationToken)

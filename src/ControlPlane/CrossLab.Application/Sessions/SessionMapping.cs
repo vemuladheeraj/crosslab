@@ -34,7 +34,16 @@ internal static class SessionMapping
         s.OwnerUserId,
         s.IsWarm,
         s.CaptureNetwork,
-        s.NetworkProfile);
+        s.NetworkProfile,
+        Configuration: new SessionConfigurationDto(
+            s.Image.Length > 0 ? s.Image : null, s.TimeoutMinutes, s.Template, s.Settings.ToContract(), s.AgentVersion, s.NodeSystem));
+
+    public static SessionSettings? ToContract(this RuntimeSettings? s) =>
+        s is null ? null : new SessionSettings(s.ScreenWidth, s.ScreenHeight, s.Locale, s.TimeZone, s.Variables);
+
+    public static RuntimeSettings? ToDomain(this SessionSettings? s) =>
+        s is null || s.IsEmpty() ? null : new RuntimeSettings(
+            s.ScreenWidth, s.ScreenHeight, s.Locale, s.TimeZone, s.Variables is { Count: > 0 } ? s.Variables : null);
 
     public static void RecordState(this ISessionRepository sessions, BrowserSession session, DateTimeOffset now, string? detail = null) =>
         sessions.AddEvent(SessionEvent.Create(

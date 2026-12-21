@@ -109,7 +109,7 @@ public sealed record ApiKeyDto(
     Guid Id, string Name, string Prefix, IReadOnlyList<string> Scopes, Guid? ProjectId, Guid CreatedBy,
     DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, string Status);
 
-/// <summary><see cref="Key"/> is shown only here.</summary>
+/// <summary>The key itself is shown only here.</summary>
 public sealed record CreateApiKeyResponse(ApiKeyDto ApiKey, string Key);
 
 public sealed record AuditEventDto(

@@ -20,6 +20,11 @@ internal sealed class BrowserSessionConfiguration : IEntityTypeConfiguration<Bro
         builder.Property(s => s.IsWarm).HasColumnName("is_warm").HasDefaultValue(false);
         builder.Property(s => s.CaptureNetwork).HasColumnName("capture_network").HasDefaultValue(false);
         builder.Property(s => s.NetworkProfile).HasColumnName("network_profile").HasMaxLength(32);
+        builder.Property(s => s.Settings).HasColumnName("settings").HasColumnType("jsonb")
+            .HasConversion(RuntimeSettingsJson.Converter, RuntimeSettingsJson.Comparer);
+        builder.Property(s => s.Template).HasColumnName("template").HasMaxLength(80);
+        builder.Property(s => s.AgentVersion).HasColumnName("agent_version").HasMaxLength(64);
+        builder.Property(s => s.NodeSystem).HasColumnName("node_system").HasMaxLength(160);
         builder.Property(s => s.AllocatedAt).HasColumnName("allocated_at");
         builder.Property(s => s.StartAttempts).HasColumnName("start_attempts").HasDefaultValue(0);
         builder.HasIndex(s => new { s.OrganizationId, s.CreatedAt });

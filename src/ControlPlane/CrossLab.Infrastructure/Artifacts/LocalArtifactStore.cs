@@ -27,6 +27,23 @@ internal sealed class LocalArtifactStore : IArtifactStore
 
     public bool IsEncrypting => _keys.CurrentId is not null;
 
+    /// <summary>Whether evidence can be written, and how much room there is.</summary>
+    public (bool Writable, long FreeMb) Probe()
+    {
+        try
+        {
+            Directory.CreateDirectory(_root);
+            var file = Path.Combine(_root, $".probe-{Guid.NewGuid():N}");
+            File.WriteAllBytes(file, [0]);
+            File.Delete(file);
+            return (true, new DriveInfo(_root).AvailableFreeSpace / (1024 * 1024));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return (false, 0);
+        }
+    }
+
     public async Task<StoredArtifact?> WriteAsync(
         Guid sessionId, Guid artifactId, Stream content, long maxBytes, CancellationToken cancellationToken)
     {

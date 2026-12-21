@@ -8,6 +8,7 @@ import { Empty, PageHeader, Polled, Section, buttonClass } from '../components/u
 import { useAuth } from '../lib/auth'
 import { countSessions } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
+import { useOnboarding } from './GettingStarted'
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -39,13 +40,19 @@ export function Overview() {
         )}
       </PageHeader>
 
+      <SetupHint />
+
       {figures.data && <Figures data={figures.data} />}
 
       <Polled state={sessions}>
         {(data) =>
           data.length === 0 ? (
             <Empty title="No sessions yet">
-              Start a browser from New session, or point a Selenium or Playwright test at this server.
+              Start a browser from New session, or{' '}
+              <a className="link" href="#/start">
+                connect a Selenium, Playwright or Appium test
+              </a>
+              .
             </Empty>
           ) : (
             <Section title={data.length === 1 ? 'Last session' : `Last ${Math.min(data.length, STRIP_LIMIT)} sessions`}>
@@ -55,7 +62,7 @@ export function Overview() {
         }
       </Polled>
 
-      <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid gap-x-12 gap-y-10 min-[110rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         {sessions.data && sessions.data.length > 0 && (
           <Section
             title="Recent sessions"
@@ -73,6 +80,24 @@ export function Overview() {
         </Section>
       </div>
     </>
+  )
+}
+
+/** Leads new installations through the first steps, and disappears once they are done. */
+function SetupHint() {
+  const { can } = useAuth()
+  const { steps } = useOnboarding()
+  const open = steps?.filter((s) => !s.optional && !s.done).length ?? 0
+  if (open === 0 || !can('sessions:create')) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded bg-raised p-5">
+      <p>
+        <span className="font-semibold">Set up CrossLab.</span> {plural(open, 'step')} left until your tests can use it.
+      </p>
+      <a className={buttonClass} href="#/start">
+        Continue
+      </a>
+    </div>
   )
 }
 

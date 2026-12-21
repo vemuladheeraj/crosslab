@@ -1,56 +1,85 @@
-# API reference (v1)
+# REST API
 
-Errors use RFC 7807 problem details. There is no user authentication yet; see [SECURITY.md](../SECURITY.md).
+The dashboard's **API reference** page lists every operation with its fields, and lets you try it as yourself. The same description is in
+[api/openapi.v1.json](api/openapi.v1.json) and, for signed-in callers, at `/openapi/v1.json`. A test keeps both equal to the code.
 
-## Public
+## Sign in
 
-| Method | Route | Result |
-|---|---|---|
-| GET | `/health/live`, `/health/ready` | Health |
-| GET | `/api/v1/system/info` | Name, version, environment |
-| GET | `/api/v1/nodes`, `/api/v1/nodes/{id}` | Nodes |
-| POST | `/api/v1/nodes/{id}/drain`, `/api/v1/nodes/{id}/undrain` | Pause or resume scheduling on a node |
-| GET | `/api/v1/environments` | Browser catalogue with availability (`Selenium` and `Playwright`) |
-| GET | `/api/v1/sessions` | Latest sessions, newest first; optional `?state=`, `?browser=`, `?engine=`, `?testRunId=`, `?limit=` |
-| POST | `/api/v1/sessions` | `201` with the session, `accessToken`, `webDriverUrl` (Selenium) and `playwrightUrl` (Playwright). Android sessions have a `webDriverUrl` for Appium when a node offers Appium |
-| GET | `/api/v1/sessions/{id}` | One session, or `404` |
-| POST | `/api/v1/sessions/{id}/stop` | The session. Safe to repeat |
-| GET | `/api/v1/sessions/{id}/events` | Lifecycle history |
-| GET | `/api/v1/sessions/{id}/artifacts` | Evidence metadata with SHA-256 |
-| POST | `/api/v1/sessions/{id}/artifacts?kind=…&fileName=…` | Upload evidence (e.g. `PlaywrightTrace`, `Screenshot`, `Video`) |
-| GET | `/api/v1/sessions/{id}/artifacts/{artifactId}` | Download |
-| POST | `/api/v1/sessions/{id}/screenshots` | Take a screenshot; `409` if there is no live browser or driver |
-| GET | `/api/v1/sessions/{id}/connection` | `viewerPath` (ticket valid 5 minutes) and `viewerPassword`; `409` if not live |
-| WS | `/api/v1/sessions/{id}/viewer?ticket=…` | Live view (RFB over WebSocket) |
-| WS | `/pw/{sessionId}?token=…` | Playwright remote server WebSocket (also accepts `Authorization: Bearer` or Basic) |
-| any | `/wd/hub/…` | WebDriver, HTTP Basic `sessionId:accessToken` |
-| GET | `/api/v1/runs`, `/api/v1/runs/{id}` | Test run history and session breakdown |
-| POST | `/api/v1/runs` | Create a test run (`name`, optional `branch`, `commitSha`, `externalId`, `tags`) |
-| POST | `/api/v1/runs/{id}/complete` | Complete a test run (optional `status`, `summary`) |
+Send an API key with every request:
 
-Create request:
-
-```json
-{ "environmentId": "chrome", "mode": "Manual", "timeoutMinutes": 30, "cpu": 2, "memoryMb": 2048, "recordVideo": false, "testRunId": null, "testName": null, "tags": [] }
+```sh
+curl -H "Authorization: Bearer $CROSSLAB_API_KEY" https://lab.example.com/api/v1/sessions
 ```
 
-`mode` is `Manual` or `Automated` (Playwright supports `Automated` only). The last seven fields are optional (timeout 1–240, CPU 0.5–8, memory 1024–16384).
+A key belongs to one organization and has scopes ([useful sets](cli.md#api-keys)). The dashboard uses cookies instead, and then changes need the header
+`X-CrossLab-Csrf: 1`. People in several organizations choose one with the header `X-CrossLab-Organization`.
 
-For an Android emulator use `"environmentId": "android"`, `"mode": "Automated"` and `"avdName"`. The session then has an `android` object (`avdName`, `emulatorInstanceId`, `adbSerial`); see [android-emulator.md](android-emulator.md#android-sessions).
+## Start a session
 
-## Node agents
+```sh
+curl -X POST https://lab.example.com/api/v1/sessions \
+  -H "Authorization: Bearer $CROSSLAB_API_KEY" -H "Content-Type: application/json" \
+  -d '{"environmentId": "chrome", "mode": "Automated", "testName": "Checkout"}'
+```
 
-| Method | Route | Auth |
-|---|---|---|
-| POST | `/api/v1/nodes/register` | `X-CrossLab-Registration-Token` |
-| POST | `/api/v1/nodes/{id}/heartbeat` | `Authorization: Bearer <node secret>` |
-| POST | `/api/v1/nodes/{id}/sessions/sync` | `Authorization: Bearer <node secret>` |
-| POST | `/api/v1/nodes/{id}/sessions/{sessionId}/artifacts?kind=…&fileName=…` | `Authorization: Bearer <node secret>` |
+The answer has the `session` and, this one time only, its addresses and token:
+
+| Field | For |
+| --- | --- |
+| `webDriverUrl` | Selenium, and Appium with `"environmentId": "android"` and an `avdName` |
+| `playwrightUrl` | Playwright. Send the header `Authorization: Bearer <accessToken>` when you connect. |
+
+Then:
+
+1. Ask for `GET /api/v1/sessions/{id}` until `state` is `Ready`.
+2. Connect your test.
+3. `POST /api/v1/sessions/{id}/stop`. A Selenium test's `quit` does the same.
+4. Wait until `cleanupState` is `Done`, and read `GET /api/v1/sessions/{id}/artifacts`.
 
 ## Session states
 
 `Requested → Queued → Allocating → Starting → Ready → Running → Stopping → CollectingEvidence → Completed`
 
-Failures: `AllocationFailed`, `StartupFailed`, `ExecutionFailed`, `TimedOut`, `Cancelled` (stopped before it was ready).
+Other ends: `AllocationFailed` (no node had room), `StartupFailed`, `ExecutionFailed`, `TimedOut`, and `Cancelled` (stopped before it was ready).
+`failureReason` says why, and `GET /api/v1/sessions/{id}/events` lists each step.
 
-`cleanupState` is `Pending` until the node confirms the container or emulator is gone, then `Done`.
+## Errors
+
+Errors are [problem details](https://www.rfc-editor.org/rfc/rfc9457) in JSON. `detail` is written for people, and `errors` names wrong fields.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | A field is wrong |
+| 401 | The credential is missing, expired or revoked |
+| 403 | The key or role lacks a permission |
+| 404 | It does not exist, or you may not see it |
+| 409 | The current state does not allow it |
+| 429 | Too many requests, or a quota is reached. `Retry-After` says when to try again. |
+| 502, 503 | A node or a part of the server is not available |
+
+## Pages and limits
+
+- `GET /sessions` and `GET /runs` return the newest first. For the next page, pass the last item's `createdAt` or `startedAt` as `before`. Test results use
+  `offset` and `limit`.
+- A credential may send 1200 requests a minute. Sign-in is limited to 20 attempts a minute for each address.
+- Uploads: 10 MB for screenshots and logs, 100 MB for videos and traces, 20 MB for test reports.
+
+## Versions and changes
+
+The version in the path, `/api/v1`, changes only for breaking changes. We do not plan a second one.
+
+**These can happen at any time**: new operations, new optional request fields, new response fields, new values in open lists such as artifact kinds, and
+clearer messages. Ignore fields that you do not know.
+
+**These are breaking**: removing or renaming something, a new required field, another type or meaning, or a stricter permission.
+
+- From 1.0 on, breaking changes need a new major version. What will go is marked as deprecated in the OpenAPI document and the changelog at least
+  one minor version and three months before.
+- Before 1.0, a new minor version may break something. The changelog says so and tells what to do.
+- Security problems are fixed at once, even if that breaks something.
+
+An older SDK works with a newer server under the same rules.
+
+## Not for clients
+
+Node agents use operations under `/api/v1/nodes/{id}` with their own secret. They are not in the OpenAPI document and can change in any version.

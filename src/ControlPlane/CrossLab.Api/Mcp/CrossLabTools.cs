@@ -5,6 +5,7 @@ using CrossLab.Application.Nodes;
 using CrossLab.Application.Operations;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts.Nodes;
+using CrossLab.Contracts.Operations;
 using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Identity;
 using ModelContextProtocol;
@@ -24,6 +25,10 @@ internal sealed partial class CrossLabTools(
     NodeAdminService nodes,
     FleetService fleet,
     TestRunService runs,
+    TestResultService results,
+    TemplateService templates,
+    DiagnosticsService diagnostics,
+    ReservationService reservations,
     AccessContext access,
     AuditTrail audit,
     IUserRepository unitOfWork,
@@ -46,6 +51,35 @@ internal sealed partial class CrossLabTools(
     [Description("Lists execution nodes with their health, resources, capabilities and active sessions.")]
     public Task<object> ListNodesAsync(CancellationToken cancellationToken) =>
         RunAsync("list_nodes", Permissions.NodesView, async ct => await nodes.ListAsync(ct), cancellationToken);
+
+    [McpServerTool(Name = "diagnose", ReadOnly = true, OpenWorld = false)]
+    [Description("Checks nodes, browsers, Android, Appium and resources, and says how to fix what is wrong. Use it when a session stays queued or fails to start.")]
+    public Task<object> DiagnoseAsync(
+        [Description("Also list what is in order.")] bool includeOk = false, CancellationToken cancellationToken = default) =>
+        RunAsync("diagnose", Permissions.NodesView, async ct =>
+        {
+            var all = await diagnostics.CheckAsync(ct);
+            return includeOk ? all : all with { Checks = all.Checks.Where(c => c.Status is DiagnosticStatus.Warning or DiagnosticStatus.Error).ToList() };
+        }, cancellationToken);
+
+    [McpServerTool(Name = "list_templates", ReadOnly = true, OpenWorld = false)]
+    [Description("Lists the named session templates: browser or Android setups with screen, locale, time zone, resources and evidence settings.")]
+    public Task<object> ListTemplatesAsync(CancellationToken cancellationToken) =>
+        RunAsync("list_templates", Permissions.SessionsView, async ct => await templates.ListAsync(ct), cancellationToken);
+
+    [McpServerTool(Name = "start_session_from_template", Destructive = false, OpenWorld = false)]
+    [Description("Starts the session a template describes. Returns the session and, once only, its address with credentials. Use wait_for_session before connecting.")]
+    public Task<object> StartFromTemplateAsync(
+        [Description("A name from list_templates, e.g. checkout-de, or a fixed version of it, e.g. checkout-de@3.")] string template,
+        [Description("A name for the test, shown on the dashboard.")] string? testName = null,
+        [Description("Minutes before CrossLab stops the session, instead of the template's.")] int? timeoutMinutes = null,
+        CancellationToken cancellationToken = default) =>
+        RunAsync("start_session_from_template", Permissions.SessionsCreate, async ct =>
+        {
+            Check(!string.IsNullOrWhiteSpace(template), "template is required.");
+            return await CreateAsync(new CreateSessionRequest(
+                string.Empty, TimeoutMinutes: timeoutMinutes, TestName: testName, Tags: ["mcp"], Template: template.Trim()), ct);
+        }, cancellationToken);
 
     [McpServerTool(Name = "list_android_devices", ReadOnly = true, OpenWorld = false)]
     [Description("Lists Android emulator images (AVDs) on the nodes, and whether each is free, in use or reserved.")]
@@ -151,7 +185,12 @@ internal sealed partial class CrossLabTools(
             _ = await sessions.GetAsync(sessionId, ct) ?? throw NotFound();
             return (await artifacts.ListAsync(sessionId, ct)).Select(a => new
             {
-                a.Id, a.Kind, a.FileName, a.ContentType, a.SizeBytes, a.CreatedAt,
+                a.Id,
+                a.Kind,
+                a.FileName,
+                a.ContentType,
+                a.SizeBytes,
+                a.CreatedAt,
                 DownloadPath = $"/api/v1/sessions/{sessionId}/artifacts/{a.Id}",
                 Readable = IsReadable(a),
             });
@@ -186,7 +225,7 @@ internal sealed partial class CrossLabTools(
         RunAsync("list_test_runs", Permissions.RunsView, async ct =>
         {
             Check(limit is >= 1 and <= 100, "limit must be between 1 and 100.");
-            return await runs.ListAsync(limit, ct);
+            return await runs.ListAsync(new TestRunQuery(Limit: limit), ct);
         }, cancellationToken);
 
     [McpServerTool(Name = "get_test_run", ReadOnly = true, OpenWorld = false)]
@@ -194,6 +233,62 @@ internal sealed partial class CrossLabTools(
     public Task<object> GetTestRunAsync(
         [Description("The test run id.")] Guid testRunId, CancellationToken cancellationToken) =>
         RunAsync("get_test_run", Permissions.RunsView, async ct => await runs.GetAsync(testRunId, ct) ?? throw NotFound(), cancellationToken);
+
+    [McpServerTool(Name = "get_test_results", ReadOnly = true, OpenWorld = false)]
+    [Description("Returns the test results imported into a run (JUnit, NUnit, TRX or Playwright), failures first, with messages, failure category and the session that holds the evidence.")]
+    public Task<object> GetTestResultsAsync(
+        [Description("The test run id.")] Guid testRunId,
+        [Description("Only this outcome: Passed, Failed, Skipped or Other.")] string? outcome = null,
+        [Description("Only tests whose name, suite or message contains this.")] string? search = null,
+        [Description("At most this many, 1 to 100.")] int limit = 50,
+        CancellationToken cancellationToken = default) =>
+        RunAsync("get_test_results", Permissions.RunsView, async ct =>
+        {
+            Check(limit is >= 1 and <= 100, "limit must be between 1 and 100.");
+            return await results.ListAsync(testRunId, outcome, null, search, 0, limit, ct) ?? throw NotFound();
+        }, cancellationToken);
+
+    [McpServerTool(Name = "compare_test_runs", ReadOnly = true, OpenWorld = false)]
+    [Description("Compares the imported results of two runs: new failures, still failing, fixed, added and removed tests.")]
+    public Task<object> CompareTestRunsAsync(
+        [Description("The earlier run, e.g. of the main branch.")] Guid baseRunId,
+        [Description("The later run.")] Guid headRunId,
+        CancellationToken cancellationToken) =>
+        RunAsync("compare_test_runs", Permissions.RunsView, async ct => Value(await results.CompareAsync(baseRunId, headRunId, ct)), cancellationToken);
+
+    [McpServerTool(Name = "list_reservations", ReadOnly = true, OpenWorld = false)]
+    [Description("Lists current, coming and recent reservations of nodes and Android devices.")]
+    public Task<object> ListReservationsAsync(CancellationToken cancellationToken) =>
+        RunAsync("list_reservations", Permissions.ReservationsView, async ct => await reservations.ListAsync(ct), cancellationToken);
+
+    [McpServerTool(Name = "reserve_android_device", Destructive = false, OpenWorld = false)]
+    [Description("Books one Android device for this project from now on, so that other projects cannot take it.")]
+    public Task<object> ReserveDeviceAsync(
+        [Description("The node id from list_android_devices.")] Guid nodeId,
+        [Description("The AVD name from list_android_devices.")] string avdName,
+        [Description("For how many minutes, 5 to 480.")] int minutes = 60,
+        [Description("Why, shown to other people.")] string? note = null,
+        CancellationToken cancellationToken = default) =>
+        RunAsync("reserve_android_device", Permissions.ReservationsCreate, async ct =>
+        {
+            Check(!string.IsNullOrWhiteSpace(avdName), "avdName is required.");
+            Check(minutes is >= 5 and <= 480, "minutes must be between 5 and 480.");
+            var now = DateTimeOffset.UtcNow;
+            return Value(await reservations.CreateAsync(new CreateReservationRequest(nodeId, now, now.AddMinutes(minutes), avdName, Note: note), ct));
+        }, cancellationToken);
+
+    [McpServerTool(Name = "cancel_reservation", Destructive = true, Idempotent = true, OpenWorld = false)]
+    [Description("Cancels a reservation that this key's owner made.")]
+    public Task<object> CancelReservationAsync(
+        [Description("The reservation id.")] Guid reservationId, CancellationToken cancellationToken) =>
+        RunAsync("cancel_reservation", Permissions.ReservationsCreate, async ct =>
+        {
+            Value(await reservations.CancelAsync(reservationId, ct));
+            return new { Cancelled = reservationId };
+        }, cancellationToken);
+
+    private static object Value<T>(Application.Result<T> result) =>
+        result.Error is { } error ? throw new McpException(error.Message) : result.Value!;
 
     internal static bool IsReadable(ArtifactDto artifact) =>
         TextKinds.Contains(artifact.Kind) && artifact.SizeBytes <= 64L * 1024 * 1024;

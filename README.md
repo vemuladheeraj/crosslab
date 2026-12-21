@@ -4,124 +4,172 @@
 
 # CrossLab
 
-**Open-source, self-hosted browser and device testing.** CrossLab lets developers and QA engineers run manual and automated tests on desktop browsers, Android browsers and native Android apps, on infrastructure they own.
+CrossLab is an open-source test lab that you run on your own computers. It gives people and automated tests isolated browsers and
+Android emulators, and keeps the evidence of what happened.
 
-CrossLab does not reinvent browsers, emulators or WebDriver. It orchestrates proven tools (Selenium Grid, Playwright, Android Emulator, Appium) behind one control plane, one dashboard and one API.
+It does not replace your tools. Your Selenium, Playwright and Appium tests stay as they are and connect to an address that CrossLab
+gives them.
 
-> **Status: Phase 3 (Playwright & evidence) implemented.** Isolated Chrome, Firefox and Edge Selenium sessions, Playwright remote server sessions, manual live view, video recording, test run history, local artifact storage, and node draining work for trusted local use. It has no user accounts yet. [What was tested](docs/status.md) · [Roadmap](docs/roadmap.md)
+**Status: beta (0.2.0).** Browser and Android sessions, accounts, the API and the SDKs work and are tested. No release has been published
+yet, so install from a checkout. Read [what was tested](docs/status.md) and the [limits](#limits) before you rely on it.
 
-## What works today
+![The dashboard's overview with nodes and sessions](docs/images/dashboard-overview.png)
 
-- **Browser sessions**: one hardened container and network per session (Chrome, Firefox, Edge via Selenium; Chromium, Firefox via Playwright), removed on stop, failure or expiry; browsers reach public sites only unless you allow a host
-- **Manual testing** in the dashboard through a live, interactive view
-- **Automated tests**: Selenium via `/wd/hub` ([C# example](docs/selenium-csharp.md)) and Playwright via `/pw/{sessionId}` WebSocket
-- **Evidence & history**: screenshots (including on timeout), browser console log, container log, MP4 video recording sidecar, Playwright traces, test runs, session filtering, and local disk artifact storage
-- **Nodes**: registration, heartbeats, drain/resume scheduling, capability discovery and capacity-aware allocation
-- **Control plane** (ASP.NET Core, .NET 10, PostgreSQL) and **dashboard** (React, TypeScript, Tailwind)
+## What it does
 
-## Repository layout
+| | |
+| --- | --- |
+| **Browsers** | A fresh container and network for each session, removed afterwards. Screen size, language, time zone and slow networks can be set. |
+| **Android** | Boots an emulator, starts Appium, installs APKs, and shows the screen live. |
+| **By hand** | Use a browser or an emulator in the dashboard, with mouse and keyboard. |
+| **Evidence** | Screenshots, video, console, network and device logs, Playwright traces. |
+| **Test runs** | Import JUnit, NUnit, TRX and Playwright reports, filter them, and compare two runs. |
+| **Teams** | Organizations, projects, roles, scoped API keys, quotas, reservations and an audit log. |
+| **Several computers** | Linux and Windows nodes join with a one-time code. Traffic to them is encrypted. |
+| **Connections** | REST API, SDKs for .NET, TypeScript and Python, a command line, CI examples, and an MCP server for AI agents. |
 
-```
-src/
-  ControlPlane/
-    CrossLab.Api/             HTTP endpoints, hosting, background jobs
-    CrossLab.Application/     Use cases (nodes, sessions, scheduling), options, abstractions
-    CrossLab.Domain/          Entities and rules (ExecutionNode, BrowserSession)
-    CrossLab.Infrastructure/  EF Core DbContext, migrations, repositories
-    CrossLab.Contracts/       DTOs and routes shared with the node agent and clients
-  NodeAgent/
-    CrossLab.NodeAgent/       Runs on each execution node: browser containers and gateway
-web/dashboard/                React + TypeScript + Tailwind dashboard (Vite)
-tests/
-  CrossLab.UnitTests/               Domain and application tests
-  CrossLab.Api.IntegrationTests/    In-process API tests
-  CrossLab.E2E.Tests/               Real-browser tests (need a running stack)
-deploy/docker/                Dockerfiles and nginx config
-docs/                         Architecture, decisions, setup guides
-scripts/                      Developer scripts (Windows environment check)
-```
+## What runs where
 
-See [docs/architecture.md](docs/architecture.md) for how the pieces fit together.
+| Session | Linux node | Windows node |
+| --- | --- | --- |
+| Chrome, Firefox and Edge with Selenium or by hand | Yes | Yes, with Docker Desktop |
+| Chromium, Firefox and WebKit with Playwright | Yes | Yes, with Docker Desktop |
+| Android emulator with Appium or by hand | Yes, with KVM | Yes, with the Windows Hypervisor Platform |
 
-## Quick start (Windows, PowerShell)
+WebKit is Safari's engine, not Safari itself. Real phones, iOS and macOS nodes are not supported.
 
-You need Docker Desktop with Linux containers. Nothing else is required to run CrossLab.
+## Quick start
+
+You need Docker (Docker Desktop on Windows and macOS) with 4 GB of memory for it, about 15 GB of free disk space, and the
+[.NET 10 SDK](https://dotnet.microsoft.com/download) to run the installer from a checkout.
 
 ```powershell
-Copy-Item .env.example .env   # edit the secrets; set POSTGRES_PORT if 5432 is taken
-docker compose up -d --build
+git clone https://github.com/vemuladheeraj/crosslab; cd crosslab
 ```
-
-Open http://localhost:8080, go to **Environments** and start a session. The first session downloads a browser image of a few gigabytes ([pull it beforehand](docs/browser-runtime.md)).
-
-The node agent mounts the Docker socket to create browser containers; read [the Compose guide](docs/docker-compose.md) and [SECURITY.md](SECURITY.md) first.
-
-### Develop
-
-Prerequisites: .NET 10 SDK and Node.js 22+ ([Windows setup](docs/development/windows-setup.md)).
 
 ```powershell
-docker compose up -d postgres
-dotnet run --project src/ControlPlane/CrossLab.Api
-dotnet run --project src/NodeAgent/CrossLab.NodeAgent
-cd web/dashboard; npm install; npm run dev
+dotnet run --project src/Cli/CrossLab.Cli -- setup
 ```
 
-Run each `dotnet run` in its own terminal. The natively run agent is [not yet tested with browser sessions](docs/status.md).
+It checks the computer, writes settings with random secrets, starts CrossLab, and asks for your first account. Then open
+http://localhost:8080: **Getting started** leads you to your first browser. [All ways to install](docs/installation.md)
 
-### Guides
+## Connect your tests
 
-[Getting started](docs/getting-started.md) · [Manual testing](docs/manual-testing.md) · [Playwright](docs/playwright.md) · [Selenium from C#](docs/selenium-csharp.md) · [API](docs/api.md) · [Browser runtime](docs/browser-runtime.md) · [Docker Compose](docs/docker-compose.md) · [Linux node](docs/linux-node.md) · [Troubleshooting](docs/troubleshooting.md)
-
-## Configuration
-
-| Setting | Where | Default (Development) | Notes |
-|---|---|---|---|
-| `ConnectionStrings:CrossLab` | API | `Host=localhost;...;Password=crosslab` | PostgreSQL connection string |
-| `Database:MigrateOnStartup` | API | `true` | Apply EF Core migrations at startup |
-| `Nodes:RegistrationToken` | API | `dev-registration-token-change-me` | Shared secret agents present to register. **Change it outside local dev.** |
-| `Nodes:HeartbeatIntervalSeconds` | API | `15` | Sent to agents at registration |
-| `Nodes:OfflineAfterSeconds` | API | `60` | Missed-heartbeat window before a node is offline |
-| `Agent:ControlPlaneUrl` | Agent | `http://localhost:5080/` | |
-| `Agent:RegistrationToken` | Agent | dev token | Must match the API |
-| `Agent:NodeName` | Agent | machine name | Unique per node |
-| `Agent:Capabilities` | Agent | `[]` | Extra tags, e.g. `docker`, `android-emulator` |
-| `Agent:StateDirectory` | Agent | `%LOCALAPPDATA%\CrossLab\agent` | Holds the node id and secret |
-| `Sessions:PublicUrl` | API | `http://localhost:5080/` | Base of WebDriver URLs |
-| `Sessions:MaxActiveSessions` | API | `10` | |
-| `Sessions:QueueTimeoutSeconds` / `StartupTimeoutSeconds` | API | `120` / `600` | |
-| `Sessions:Environments` | API | Chrome, Firefox, Edge, Playwright Chromium/Firefox | Browser catalogue |
-| `Artifacts:Directory` / `RetentionDays` / `MaxSizeBytes` / `MaxVideoSizeBytes` | API | `artifacts` / `7` / 10 MB / 100 MB | Local on-disk evidence storage |
-| `AllowedHosts` | API | `localhost;127.0.0.1;[::1]` | Other host names are refused |
-
-Browser runtime settings of the agent are in [docs/browser-runtime.md](docs/browser-runtime.md).
-
-Any setting can be overridden with environment variables using `__`, e.g. `Nodes__RegistrationToken`, or with `dotnet user-secrets`.
-
-## API
-
-See [docs/api.md](docs/api.md). The OpenAPI document is served at `/openapi/v1.json` in Development.
-
-## Development
+Create an API key on the dashboard and set two variables. `crosslab exec` then starts a browser for any command, whatever its language:
 
 ```powershell
-dotnet build CrossLab.slnx
-dotnet test CrossLab.slnx
-cd web/dashboard; npm test; npm run build
-docker compose --profile e2e run --rm --build e2e   # real browsers
+crosslab exec chrome --results results.xml --evidence evidence -- mvn test
 ```
 
-Adding a database change:
+The command finds the browser in `CROSSLAB_WEBDRIVER_URL`. Tests can also start their own sessions.
+
+**Selenium** ([sample](samples/selenium-csharp), also in [Python](samples/python) and [Java](samples/java))
+
+```csharp
+using var crosslab = new CrossLabClient(CrossLabClientOptions.FromEnvironment());
+await using var session = await crosslab.Sessions.StartAsync(new("chrome", "Automated"));
+using var driver = new RemoteWebDriver(new Uri(session.WebDriverUrl), new ChromeOptions());
+```
+
+**Playwright** ([sample](samples/playwright-typescript))
+
+```ts
+const session = await new CrossLab().sessions.start({ environmentId: "playwright-chromium", mode: "Automated" });
+const browser = await chromium.connect(session.playwrightUrl!, { headers: session.playwrightHeaders });
+```
+
+**Appium** ([sample](samples/appium-python), also in [C#](samples/CrossLab.AppiumSample))
+
+```python
+with CrossLab() as crosslab, crosslab.sessions.start("android", avd_name="pixel_8") as session:
+    driver = webdriver.Remote(session.web_driver_url, options=UiAutomator2Options())
+```
+
+More: [SDKs](docs/sdk.md) · [GitHub Actions, GitLab, Azure Pipelines and Jenkins](docs/ci.md) · [REST API](docs/api.md)
+
+## Command line and AI agents
 
 ```powershell
-dotnet tool restore
-dotnet ef migrations add <Name> -p src/ControlPlane/CrossLab.Infrastructure -s src/ControlPlane/CrossLab.Infrastructure -o Persistence/Migrations
+crosslab status
 ```
 
-## Contributing
+```powershell
+crosslab sessions create chrome --record-video --wait
+```
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+```powershell
+crosslab doctor
+```
+
+[The command line](docs/cli.md) installs and upgrades CrossLab, runs tests, and finds problems. AI agents use the
+[MCP server](docs/mcp.md) at `/mcp`: they start sessions, read evidence and compare runs with a key that you limit. They get no shell,
+no ADB and no access to the host.
+
+## How it works
+
+```mermaid
+flowchart LR
+    people[People] --> dashboard[Dashboard]
+    tests["Tests, CI, SDKs"] --> api
+    agents[AI agents] -->|MCP| api
+    dashboard --> api["Control plane (ASP.NET Core)"]
+    api --> database[(PostgreSQL)]
+    api --> evidence[(Encrypted evidence)]
+    api <-->|TLS| node1["Node agent (Linux)"]
+    api <-->|TLS| node2["Node agent (Windows)"]
+    node1 --> browsers[Browser containers]
+    browsers --> proxy[Egress filter] --> web((Internet))
+    node2 --> android["Android emulators and Appium"]
+```
+
+One control plane schedules sessions and passes WebDriver, Playwright and Appium traffic to the node that runs them.
+[Architecture](docs/architecture.md)
+
+![A Chrome session in the dashboard's live view](docs/images/dashboard-session.png)
+
+## Deployment
+
+| Profile | For |
+| --- | --- |
+| `local` | Trying it and development, reachable only from this computer |
+| `single-node` | One server with HTTPS that also runs the browsers |
+| `multi-node` | One server with HTTPS; other computers run the sessions |
+| `production` | A public name with an automatic certificate |
+
+`crosslab setup --profile <profile>` installs each. See [deployment](docs/deployment.md) for backups, monitoring and data retention, and
+[upgrading](docs/upgrading.md).
+
+## Security
+
+Sessions run in containers without privileges, each in a network of its own. Browsers reach public addresses only, unless you allow a host.
+Every endpoint checks the caller's organization, role and key scopes. Passwords, tokens and keys are stored as hashes, and evidence
+encrypted.
+
+The node agent controls Docker, which equals administrator rights on that computer. Use computers that serve only CrossLab. There has been
+no external security audit. Read [the security model](SECURITY.md) before you open CrossLab to others.
+
+## Limits
+
+- One control plane instance. An upgrade stops running sessions for about a minute.
+- A node on a separate physical computer, a public certificate, and nodes with many simultaneous Android emulators have not been tried yet.
+- The programs are not code-signed, so Windows and macOS warn about them.
+- Container images are built for x64 only.
+
+[Everything that is and is not tested](docs/status.md)
+
+## Roadmap
+
+Planned, not available: macOS nodes with Safari and iOS simulators, physical Android devices, and several control plane instances.
+[Roadmap](docs/roadmap.md)
+
+## Help and contributing
+
+[Documentation](docs/README.md) · [Questions and answers](docs/faq.md) · [Support](SUPPORT.md) · [Changelog](CHANGELOG.md)
+
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup and the tests. Report vulnerabilities as
+[SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE)

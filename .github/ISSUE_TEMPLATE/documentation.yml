@@ -1,0 +1,19 @@
+name: Documentation problem
+description: Something is wrong, missing or hard to understand
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste passwords, API keys, session addresses, `.env` or files from `deploy/secrets/`.** Issues are public."
+  - type: input
+    id: page
+    attributes:
+      label: Page
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or missing?
+    validations:
+      required: true

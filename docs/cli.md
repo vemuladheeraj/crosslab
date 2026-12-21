@@ -1,88 +1,136 @@
-# CrossLab command line
+# Command line
 
-`crosslab` creates and inspects sessions, downloads evidence, manages test runs and API keys, and checks
-nodes. It is a .NET tool that talks to the public API, so it can do only what the signed-in person or the
-API key may do.
+`crosslab` installs and looks after a CrossLab server, and works with its sessions, runs and nodes. It uses the public API, so it can do only what
+the signed-in person or key may do. [How to install it](installation.md#get-the-command)
 
-## Install
-
-From a CrossLab checkout (the tool is not on a public feed yet):
-
-```powershell
-dotnet pack src/Cli/CrossLab.Cli -c Release -o artifacts/cli
-dotnet tool install --global --add-source artifacts/cli CrossLab.Cli
-crosslab help
-```
+`crosslab help` lists every command and option.
 
 ## Sign in
 
-People sign in with their password; the CLI keeps a refresh token and renews the 15-minute access token
-when needed. Scripts and CI use an API key.
+```powershell
+crosslab login --url https://lab.example.com --email you@example.com
+```
 
 ```powershell
-crosslab login --url https://crosslab.example.com --email you@example.com   # asks for the password
-crosslab login --url https://crosslab.example.com                            # asks for an API key
-"clk_..." | crosslab login --url https://crosslab.example.com --api-key-stdin
-crosslab whoami
-crosslab logout
+crosslab login --url https://lab.example.com
 ```
 
-The saved login is in `%APPDATA%\CrossLab\cli.json` on Windows, encrypted for your Windows account with
-DPAPI. On Linux and macOS it is `~/.config/crosslab/cli.json` (or `$XDG_CONFIG_HOME`), created readable by
-you only. Passwords are never stored. `crosslab logout` ends the sign-in on the server too; API keys stay
-valid until they are revoked.
+The first asks for your password, the second for an API key. `--password-stdin` and `--api-key-stdin` read them from another program.
+`--ca-certificate ca.crt` trusts a private authority.
 
-Environment variables override the saved login, which is how CI should use the CLI:
+The login is saved in `%APPDATA%\CrossLab\cli.json` on Windows, encrypted for your account, or in `~/.config/crosslab/cli.json` on Linux and macOS,
+readable by you only. Passwords are never saved. `crosslab logout` ends the sign-in on the server too; an API key stays valid until it is revoked.
+
+Variables override the saved login:
 
 | Variable | Meaning |
-|---|---|
-| `CROSSLAB_URL` | The server. |
-| `CROSSLAB_API_KEY` | An API key. Store it as a CI secret. |
-| `CROSSLAB_ORGANIZATION` | An organization ID, for people who belong to several. Keys already belong to one. |
-| `CROSSLAB_PROJECT` | The project new sessions and runs go to, and the one `sessions list` shows. |
-| `CROSSLAB_CONFIG_DIR` | Where the saved login lives. |
+| --- | --- |
+| `CROSSLAB_URL` | The server |
+| `CROSSLAB_API_KEY` | An API key |
+| `CROSSLAB_ORGANIZATION` | An organization's ID, for people in several. A key already belongs to one. |
+| `CROSSLAB_PROJECT` | The project of new sessions and runs |
+| `CROSSLAB_CA_CERTIFICATE` | A private authority's certificate |
+| `CROSSLAB_CONFIG_DIR` | Where the login is saved |
 
-## Commands
+## Run tests
 
-```text
-crosslab status                                   sessions, nodes and devices at a glance
-crosslab orgs | orgs use <name>                   organizations you belong to
-crosslab projects | projects use <name|none>
-crosslab envs                                     browsers and engines, and whether a node can run them
-crosslab nodes | nodes show <id> | nodes diagnose
-crosslab devices                                  Android emulators and who uses them
-crosslab sessions [--state Running] [--engine Android]
-crosslab sessions create chrome --name "checkout" --tag smoke --wait
-crosslab sessions create android --avd crosslab_pixel_36 --wait
-crosslab sessions create chrome --network slow-3g --capture-network
-crosslab sessions show|wait|stop|events <id>
-crosslab artifacts <session> | artifacts download <session> [<artifact>] --out evidence
-crosslab runs | runs create <name> --branch main | runs complete <id> --status Completed
-crosslab keys | keys create ci --scope sessions:create --scope sessions:view --days 90 | keys revoke <id>
+```powershell
+crosslab exec chrome --results results.xml --evidence evidence -- npm test
 ```
 
-Add `--json` to any command for machine-readable output. `sessions create` prints the WebDriver and
-Playwright addresses: they contain the session's secret, so keep them out of logs (in GitHub Actions,
-mask them with `::add-mask::`).
+This opens a test run, starts Chrome, waits for it, and runs your command with:
 
-Exit codes: 0 done, 1 failed, 2 usage error, 3 not signed in or credential rejected, 4 not allowed, 5 not found.
+| Variable | Content |
+| --- | --- |
+| `CROSSLAB_WEBDRIVER_URL`, `SELENIUM_REMOTE_URL` | The address for Selenium and Appium |
+| `CROSSLAB_PLAYWRIGHT_URL`, `CROSSLAB_PLAYWRIGHT_TOKEN` | The address for Playwright, and the token for its `Authorization: Bearer` header |
+| `CROSSLAB_SESSION`, `CROSSLAB_RUN` | The IDs of the session and the run |
 
-## API keys and scopes
+Afterwards, also when the tests fail or you press Ctrl+C, it stops the session, saves the evidence, imports the reports that the command wrote,
+and closes the run. It ends with your command's exit code.
 
-A key can do at most what its creator's role allows, intersected with the scopes chosen for it, and can be
-limited to one project. Useful sets:
+- Leave out `chrome` if your tests start their own sessions. Pass them `CROSSLAB_RUN`.
+- `--template checkout-de` starts a [template](templates.md) instead.
+- `--results` accepts patterns such as `"results/**/*.xml"` and can be repeated. Files from before the command are ignored.
+- In CI, the branch and commit are taken from the system's variables.
+
+## Work with sessions
+
+```powershell
+crosslab sessions create chrome --screen 1600x900 --time-zone Europe/Berlin --wait
+```
+
+```powershell
+crosslab sessions create android --avd pixel_8 --wait
+```
+
+```powershell
+crosslab sessions list --state Running
+```
+
+```powershell
+crosslab artifacts download <session> --out evidence
+```
+
+`sessions create` prints the session's addresses. They contain its secret, so keep them out of logs.
+
+## Look after a server
+
+| Command | Does |
+| --- | --- |
+| `crosslab setup` | [Installs or repairs](installation.md) |
+| `crosslab doctor` | Checks this computer, the connection and the nodes, and says how to fix problems |
+| `crosslab backup --out D:/backups` | Saves the database and the evidence |
+| `crosslab upgrade` | Backs up, then [upgrades](upgrading.md) |
+| `crosslab restore <backup>` | Replaces the data with a backup's |
+| `crosslab support-bundle` | Writes versions, node states and failures for a bug report, without secrets |
+| `crosslab nodes pair` | Prints a one-time code for a new node |
+
+`setup`, `backup`, `upgrade` and `restore` work in the installation's folder, or with `--directory`.
+
+## Scripts
+
+Every command accepts `--json`. The result goes to standard output. Problems go to standard error:
+
+```json
+{"error": {"code": "not-found", "exitCode": 5, "message": "Session not found."}}
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | Failed, or `doctor` found an error |
+| 2 | Wrong usage |
+| 3 | Not signed in, or the credential was refused |
+| 4 | Not allowed |
+| 5 | Not found |
+| 6 | The server cannot be reached |
+| 7 | A limit is reached: too many requests or sessions |
+| 130 | Cancelled |
+
+## Completion
+
+```powershell
+crosslab completion powershell | Out-String | Invoke-Expression
+```
+
+Put the line into your `$PROFILE` to keep it. For Bash: `source <(crosslab completion bash)`. Zsh and Fish work too.
+
+## API keys
+
+A key can do at most what its creator may do, limited to its scopes and, if you choose, to one project.
 
 | Use | Scopes |
-|---|---|
-| Run tests in CI | `sessions:create sessions:view sessions:control runs:view runs:write` |
-| Read-only dashboards | `sessions:view runs:view nodes:view` |
-| Fleet monitoring | `nodes:view` |
+| --- | --- |
+| Automated tests and CI | `sessions:view sessions:create sessions:control runs:view runs:write` |
+| Reading only | `sessions:view runs:view nodes:view` |
 
-Keys are shown once when created. Revoke a leaked key with `crosslab keys revoke <id>` or on the
-dashboard's API keys page; it stops working at once.
+```powershell
+crosslab keys create ci --scope sessions:view --scope sessions:create --scope sessions:control --scope runs:view --scope runs:write --days 90
+```
 
-## CI
+The key is shown once. `crosslab keys revoke <id>` ends it at once.
 
-[examples/github-actions.yml](examples/github-actions.yml) opens a test run, starts a browser, runs a
-Selenium suite against it, downloads the evidence and closes the run. The same steps work in any CI system
-that can run `dotnet`.
+## Privacy
+
+The command contacts only your server. `crosslab version --check` also asks GitHub for the latest release.

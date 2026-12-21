@@ -49,6 +49,10 @@ export function formatDuration(from: string, to: string | null, now: Date = new 
 
 /** Pages without an argument besides the four originals. */
 export const SIMPLE_PAGES = [
+  'start',
+  'templates',
+  'diagnostics',
+  'api',
   'nodes',
   'devices',
   'reservations',
@@ -67,9 +71,11 @@ export type Route =
   | { page: 'new'; environmentId?: string }
   | { page: 'session'; id: string }
   | { page: 'run'; id: string }
+  | { page: 'compare'; id: string; base: string }
 
 export function parseRoute(hash: string): Route {
-  const [page, argument] = hash.replace(/^#\/?/, '').split('/')
+  const [page, argument, verb, other] = hash.replace(/^#\/?/, '').split('/')
+  if (page === 'runs' && argument && verb === 'compare' && other) return { page: 'compare', id: argument, base: other }
   if (page === 'environments' || page === 'browsers') return { page: 'environments' }
   if (page === 'new') return { page: 'new', environmentId: argument }
   if (page === 'sessions') return argument ? { page: 'session', id: argument } : { page: 'sessions' }

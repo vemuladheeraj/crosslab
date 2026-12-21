@@ -76,6 +76,17 @@ public sealed class BrowserSession
     /// <summary>Simulated connection, e.g. "slow-3g"; null for the real one.</summary>
     public string? NetworkProfile { get; private set; }
 
+    /// <summary>Screen, locale, time zone and variables; null for the image's own.</summary>
+    public RuntimeSettings? Settings { get; private set; }
+
+    /// <summary>The template it was started from, e.g. "checkout@3".</summary>
+    public string? Template { get; private set; }
+
+    /// <summary>The agent that last started it, kept because the node may be updated or removed later.</summary>
+    public string? AgentVersion { get; private set; }
+
+    public string? NodeSystem { get; private set; }
+
     public Guid? TestRunId { get; private set; }
 
     public string? TestName { get; private set; }
@@ -236,6 +247,22 @@ public sealed class BrowserSession
         NetworkProfile = networkProfile;
         return this;
     }
+
+    public BrowserSession WithSettings(RuntimeSettings? settings, string? template)
+    {
+        Settings = settings;
+        Template = template;
+        return this;
+    }
+
+    /// <summary>Notes what will run it, for comparing sessions later.</summary>
+    public void RecordNode(string agentVersion, string nodeSystem)
+    {
+        AgentVersion = Clip(agentVersion, 64);
+        NodeSystem = Clip(nodeSystem, 160);
+    }
+
+    private static string Clip(string value, int length) => value.Length <= length ? value : value[..length];
 
     /// <summary>Marks a session that is started ahead of demand and belongs to no project yet.</summary>
     public BrowserSession AsWarm(Guid organizationId)

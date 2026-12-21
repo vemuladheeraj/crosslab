@@ -16,7 +16,7 @@ CrossLab is a **control plane** plus a fleet of **execution nodes**.
                 │  PostgreSQL   │          │ Node agent (.NET Worker)          │
                 └───────────────┘          │  Windows / Linux / (macOS later)  │
                                            │  browser containers + gateway,   │
-                                           │  later: Playwright, Android      │
+                                           │  Android emulators and Appium    │
                                            └──────────────────────────────────┘
 ```
 
@@ -42,7 +42,15 @@ As features arrive (sessions, browser providers, Android devices, artifacts) the
 4. `NodeLivenessMonitor` in the API marks nodes `Offline` when no heartbeat arrives within `OfflineAfterSeconds`. The next heartbeat brings them back `Online`.
 5. If the control plane answers `401` or `404` (secret rotated, node deleted, database reset), the agent clears its state and registers again. Registering an existing node name rotates the secret and keeps the id.
 
-Node states: `Online`, `Offline`, `Draining` (reserved for scheduling in Phase 2).
+Node states: `Online`, `Offline`, `Draining` (finishes its sessions and gets no new ones) and `Revoked`.
+
+## Clients
+
+The dashboard, the `crosslab` command, the SDKs and the MCP tools use the same services and permission checks. The OpenAPI document is generated from the
+endpoints and committed as `docs/api/openapi.v1.json`; `sdk/generate.mjs` makes the TypeScript and Python types from it. The .NET SDK uses
+`CrossLab.Contracts` directly. Tests fail when any of them no longer match.
+
+`crosslab setup` writes the same Compose files that a checkout uses. They are embedded in the program.
 
 ## Dashboard
 

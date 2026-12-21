@@ -20,11 +20,11 @@ internal static class AuthEndpoints
         guarded.MapPost("/register", async (
                 RegisterRequest request, bool? tokens, AuthService auth, AuthCookies cookies, HttpContext http, CancellationToken ct) =>
                 Respond(await auth.RegisterAsync(request, Client(http), ct), tokens, cookies, http))
-            .WithName("Register");
+            .WithName("Register").Produces<SignInResponse>();
         guarded.MapPost("/login", async (
                 LoginRequest request, bool? tokens, AuthService auth, AuthCookies cookies, HttpContext http, CancellationToken ct) =>
                 Respond(await auth.LoginAsync(request, Client(http), ct), tokens, cookies, http))
-            .WithName("Login");
+            .WithName("Login").Produces<SignInResponse>();
         guarded.MapPost("/password/forgot", async (ForgotPasswordRequest request, PasswordService passwords, CancellationToken ct) =>
             {
                 await passwords.RequestResetAsync(request, ct);
@@ -42,7 +42,7 @@ internal static class AuthEndpoints
                 RefreshRequest? request, bool? tokens, AuthService auth, AuthCookies cookies, HttpContext http, CancellationToken ct) =>
                 Respond(
                     await auth.RefreshAsync(request?.RefreshToken ?? http.Request.Cookies[AuthCookies.Refresh], ct), tokens, cookies, http))
-            .WithName("RefreshSession");
+            .WithName("RefreshSession").Produces<SignInResponse>();
         open.MapPost("/logout", async (RefreshRequest? request, AuthService auth, AuthCookies cookies, HttpContext http, CancellationToken ct) =>
             {
                 await auth.LogoutAsync(

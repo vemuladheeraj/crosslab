@@ -8,6 +8,13 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Authors>CrossLab contributors</Authors>
     <Product>CrossLab</Product>
-    <Version>0.1.0</Version>
+    <!-- The one place for the product's version. RepositoryTests checks that the other SDKs and the dashboard agree. -->
+    <Version>0.2.0</Version>
+    <!-- Only the projects that are published as NuGet packages turn this on. -->
+    <IsPackable>false</IsPackable>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/vemuladheeraj/crosslab</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/vemuladheeraj/crosslab</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 </Project>

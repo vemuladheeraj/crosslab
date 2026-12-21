@@ -5,20 +5,25 @@ import { StatusBadge } from './components/StatusBadge'
 import { AuthProvider, useAuth } from './lib/auth'
 import { parseRoute } from './lib/sessions'
 import { usePolling } from './lib/usePolling'
+import { ApiExplorer } from './pages/ApiExplorer'
 import { ApiKeys } from './pages/ApiKeys'
+import { Diagnostics } from './pages/Diagnostics'
 import { Environments } from './pages/Environments'
 import { Devices, Nodes, Reservations } from './pages/Fleet'
+import { GettingStarted } from './pages/GettingStarted'
 import { NewSession } from './pages/NewSession'
 import { Overview } from './pages/Overview'
 import { Projects } from './pages/Projects'
 import { Artifacts, Audit } from './pages/Records'
 import { RunDetail } from './pages/RunDetail'
 import { Runs } from './pages/Runs'
+import { RunCompare } from './pages/RunCompare'
 import { SessionDetail } from './pages/SessionDetail'
 import { Sessions } from './pages/Sessions'
 import { Organizations, Settings } from './pages/Settings'
 import { SignIn } from './pages/SignIn'
 import { Team } from './pages/Team'
+import { Templates } from './pages/Templates'
 
 interface NavLink {
   href: string
@@ -33,8 +38,9 @@ const groups: { label?: string; links: NavLink[] }[] = [
     links: [
       { href: '#/', label: 'Overview', pages: ['overview'] },
       { href: '#/sessions', label: 'Sessions', pages: ['sessions', 'session', 'new'] },
-      { href: '#/runs', label: 'Test runs', pages: ['runs', 'run'] },
+      { href: '#/runs', label: 'Test runs', pages: ['runs', 'run', 'compare'] },
       { href: '#/artifacts', label: 'Artifacts', pages: ['artifacts'] },
+      { href: '#/templates', label: 'Templates', pages: ['templates'], needs: 'sessions:view' },
     ],
   },
   {
@@ -44,6 +50,15 @@ const groups: { label?: string; links: NavLink[] }[] = [
       { href: '#/devices', label: 'Android devices', pages: ['devices'] },
       { href: '#/nodes', label: 'Nodes', pages: ['nodes'], needs: 'nodes:view' },
       { href: '#/reservations', label: 'Reservations', pages: ['reservations'], needs: 'reservations:view' },
+      { href: '#/diagnostics', label: 'Diagnostics', pages: ['diagnostics'], needs: 'nodes:view' },
+    ],
+  },
+  {
+    label: 'Connect',
+    links: [
+      { href: '#/start', label: 'Getting started', pages: ['start'] },
+      { href: '#/keys', label: 'API keys', pages: ['keys'] },
+      { href: '#/api', label: 'API reference', pages: ['api'] },
     ],
   },
   {
@@ -51,7 +66,6 @@ const groups: { label?: string; links: NavLink[] }[] = [
     links: [
       { href: '#/projects', label: 'Projects', pages: ['projects'], needs: 'projects:view' },
       { href: '#/team', label: 'Team members', pages: ['team'], needs: 'members:view' },
-      { href: '#/keys', label: 'API keys', pages: ['keys'] },
       { href: '#/audit', label: 'Audit log', pages: ['audit'], needs: 'audit:view' },
       { href: '#/organizations', label: 'Organizations', pages: ['organizations'] },
       { href: '#/settings', label: 'Settings', pages: ['settings'] },
@@ -182,6 +196,11 @@ function Shell() {
         {route.page === 'sessions' && <Sessions />}
         {route.page === 'runs' && <Runs />}
         {route.page === 'run' && <RunDetail key={route.id} id={route.id} />}
+        {route.page === 'compare' && <RunCompare key={`${route.base} ${route.id}`} base={route.base} head={route.id} />}
+        {route.page === 'templates' && <Templates onCreated={onCreated} />}
+        {route.page === 'start' && <GettingStarted />}
+        {route.page === 'diagnostics' && <Diagnostics />}
+        {route.page === 'api' && <ApiExplorer />}
         {route.page === 'new' && <NewSession environmentId={route.environmentId} onCreated={onCreated} />}
         {route.page === 'session' && (
           <SessionDetail key={route.id} id={route.id} created={created?.session.id === route.id ? created : undefined} />

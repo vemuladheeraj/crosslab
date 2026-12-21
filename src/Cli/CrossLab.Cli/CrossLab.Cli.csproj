@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>crosslab</AssemblyName>
     <RootNamespace>CrossLab.Cli</RootNamespace>
+    <!-- Minimal Linux systems and CI images have no ICU libraries, without which a program would not even start. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>crosslab</ToolCommandName>
     <PackageId>CrossLab.Cli</PackageId>
@@ -14,6 +17,13 @@
   <ItemGroup>
     <!-- Protects the stored credential with the Windows account (DPAPI). Already used by the node agent. -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <!-- What "crosslab setup" writes into an empty folder. The same files a checkout uses. -->
+    <EmbeddedResource Include="..\..\..\docker-compose.yml" LogicalName="install/docker-compose.yml" />
+    <EmbeddedResource Include="..\..\..\deploy\*.yml" LogicalName="install/deploy/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\..\deploy\Caddyfile" LogicalName="install/deploy/Caddyfile" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="CrossLab.Api.IntegrationTests" />

@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/sdk/">
+    <Project Path="sdk/dotnet/CrossLab.Client/CrossLab.Client.csproj" />
+  </Folder>
   <Folder Name="/src/" />
   <Folder Name="/src/Cli/">
     <Project Path="src/Cli/CrossLab.Cli/CrossLab.Cli.csproj" />

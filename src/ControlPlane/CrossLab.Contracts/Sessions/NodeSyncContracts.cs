@@ -50,6 +50,7 @@ public sealed record SessionAssignment(
     bool RecordVideo = false,
     string? AvdName = null,
     bool CaptureNetwork = false,
-    string? NetworkProfile = null);
+    string? NetworkProfile = null,
+    SessionSettings? Settings = null);
 
 public sealed record NodeSyncResponse(IReadOnlyList<SessionAssignment> Sessions, int SyncIntervalSeconds);

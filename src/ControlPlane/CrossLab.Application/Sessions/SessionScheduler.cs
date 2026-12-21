@@ -1,3 +1,4 @@
+using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Nodes;
 using CrossLab.Domain.Reservations;
 using CrossLab.Domain.Sessions;
@@ -94,6 +95,8 @@ public static class SessionScheduler
             .Where(n => session.Engine == SessionEngine.Android
                 ? IsAndroidCompatible(n, session.AvdName!, session.CpuLimit, session.MemoryMb)
                 : IsCompatible(n, session.Browser, session.Engine, session.CpuLimit, session.MemoryMb))
+            // An older agent would start the browser without the settings and say nothing.
+            .Where(n => session.Settings is null || n.Capabilities.Contains(SessionSettingsRules.Capability))
             .ToList();
         if (compatible.Count == 0)
         {

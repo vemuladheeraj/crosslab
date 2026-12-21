@@ -46,7 +46,13 @@ Invoke-Docker @compose stop api node-agent
 
 Write-Host "Restoring the database..."
 Invoke-Docker @compose cp $dump postgres:/tmp/crosslab.dump
-Invoke-Docker @compose exec -T postgres pg_restore -U crosslab -d crosslab --clean --if-exists --no-owner --single-transaction /tmp/crosslab.dump
+# Into a new database first: a damaged backup then leaves the current data as it is, and nothing newer than
+# the backup, such as tables of a later version, stays behind.
+Invoke-Docker @compose exec -T postgres dropdb -U crosslab --if-exists --force crosslab_restore
+Invoke-Docker @compose exec -T postgres createdb -U crosslab crosslab_restore
+Invoke-Docker @compose exec -T postgres pg_restore -U crosslab -d crosslab_restore --no-owner --exit-on-error /tmp/crosslab.dump
+Invoke-Docker @compose exec -T postgres dropdb -U crosslab --force crosslab
+Invoke-Docker @compose exec -T postgres psql -U crosslab -d postgres -q -c 'ALTER DATABASE crosslab_restore RENAME TO crosslab'
 Invoke-Docker @compose exec -T postgres rm -f /tmp/crosslab.dump
 
 Write-Host "Starting the API..."
@@ -54,9 +60,11 @@ Invoke-Docker @compose start api
 $artifacts = Join-Path $Backup 'artifacts'
 if (Test-Path $artifacts) {
     Write-Host "Restoring evidence files..."
-    Invoke-Docker @compose exec -T -u 0 api sh -c 'find /var/lib/crosslab-artifacts -mindepth 1 -delete'
+    # The API's own container has no rights beyond its user's, not even for root. A short-lived one gets the two that this needs.
+    $asRoot = @('run', '--rm', '--no-deps', '-T', '-u', '0', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE', '--entrypoint', 'sh', 'api', '-c')
+    Invoke-Docker @compose @asRoot 'find /var/lib/crosslab-artifacts -mindepth 1 -delete'
     Invoke-Docker @compose cp "$artifacts/." api:/var/lib/crosslab-artifacts
-    Invoke-Docker @compose exec -T -u 0 api sh -c 'chown -R "$APP_UID" /var/lib/crosslab-artifacts'
+    Invoke-Docker @compose @asRoot 'chown -R $APP_UID /var/lib/crosslab-artifacts'
 }
 
 Invoke-Docker @compose start node-agent

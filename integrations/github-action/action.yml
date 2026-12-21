@@ -1,0 +1,85 @@
+name: CrossLab
+description: Runs tests in browsers and Android emulators of your own CrossLab server, and records their results and evidence.
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  url:
+    description: The address of the server, e.g. https://crosslab.example.com
+    required: true
+  api-key:
+    description: An API key with sessions:view, sessions:create, sessions:control, runs:view and runs:write. Pass a secret.
+    required: true
+  command:
+    description: Your tests. Without it, the action only installs the "crosslab" command and signs it in for the job.
+  environment:
+    description: Start this environment for the command, e.g. chrome. Leave it empty if your tests start their own sessions.
+  options:
+    description: More options of "crosslab exec", one per line, e.g. --record-video
+  results:
+    description: Test reports to import (JUnit, NUnit, TRX, Playwright JSON), one path or pattern per line
+  evidence:
+    description: Folder for the session's evidence. The action uploads it as an artifact.
+  run-name:
+    description: Name of the run on the dashboard
+    default: ${{ github.workflow }}
+  working-directory:
+    description: Where the command runs
+    default: .
+  version:
+    description: Version of the "crosslab" command. By default the one this action was released with.
+  download-url:
+    description: A folder with the release's files, for a mirror (https:// or file://)
+
+outputs:
+  run:
+    description: The id of the test run
+    value: ${{ steps.exec.outputs.run }}
+
+runs:
+  using: composite
+  steps:
+    # Inputs reach the scripts as variables only. Written into a script, a branch name or title could run commands.
+    - name: Install the crosslab command
+      shell: bash
+      env:
+        CROSSLAB_VERSION: ${{ inputs.version }}
+        CROSSLAB_DOWNLOAD_URL: ${{ inputs.download-url }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+
+    - name: Set the server for later steps
+      if: inputs.command == ''
+      shell: bash
+      env:
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+      run: |
+        case "$INPUT_URL$INPUT_API_KEY" in *$'\n'*) echo "::error::The address and the key must be one line each."; exit 1 ;; esac
+        echo "::add-mask::$INPUT_API_KEY"
+        echo "CROSSLAB_URL=$INPUT_URL" >> "$GITHUB_ENV"
+        echo "CROSSLAB_API_KEY=$INPUT_API_KEY" >> "$GITHUB_ENV"
+
+    - name: Run the tests
+      id: exec
+      if: inputs.command != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CROSSLAB_URL: ${{ inputs.url }}
+        CROSSLAB_API_KEY: ${{ inputs.api-key }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_ENVIRONMENT: ${{ inputs.environment }}
+        INPUT_OPTIONS: ${{ inputs.options }}
+        INPUT_RESULTS: ${{ inputs.results }}
+        INPUT_EVIDENCE: ${{ inputs.evidence }}
+        INPUT_RUN_NAME: ${{ inputs.run-name }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+
+    - name: Keep the evidence
+      if: always() && inputs.evidence != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: crosslab-evidence-${{ steps.exec.outputs.run || github.run_id }}
+        path: ${{ inputs.working-directory }}/${{ inputs.evidence }}
+        if-no-files-found: ignore

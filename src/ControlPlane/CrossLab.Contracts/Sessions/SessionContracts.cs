@@ -19,9 +19,12 @@ public sealed record EnvironmentDto(
     int CompatibleNodes,
     string Engine = "Selenium");
 
+/// <param name="EnvironmentId">From the catalogue, or <c>android</c>. May be empty when <paramref name="Template"/> is given.</param>
+/// <param name="Mode">Automated or Manual. May be empty when <paramref name="Template"/> is given.</param>
+/// <param name="Template"><c>name</c> for the newest version or <c>name@version</c>. Values given in the request win over the template's.</param>
 public sealed record CreateSessionRequest(
-    string EnvironmentId,
-    string Mode,
+    string EnvironmentId = "",
+    string Mode = "",
     int? TimeoutMinutes = null,
     double? Cpu = null,
     int? MemoryMb = null,
@@ -32,7 +35,9 @@ public sealed record CreateSessionRequest(
     string? AvdName = null,
     Guid? ProjectId = null,
     bool CaptureNetwork = false,
-    string? NetworkProfile = null);
+    string? NetworkProfile = null,
+    string? Template = null,
+    SessionSettings? Settings = null);
 
 /// <summary>
 /// The emulator behind an Android session. The serial identifies it on its node only; clients are not
@@ -46,8 +51,8 @@ public sealed record AndroidSessionInfo(
     string? AppiumState = null);
 
 /// <summary>
-/// Returned once on creation. <see cref="AccessToken"/>, <see cref="WebDriverUrl"/> and
-/// <see cref="PlaywrightUrl"/> are never shown again.
+/// Returned once on creation. The access token, the WebDriver address and the Playwright address are never
+/// shown again: they contain the credential of the session.
 /// </summary>
 public sealed record CreateSessionResponse(
     SessionDto Session,
@@ -83,7 +88,19 @@ public sealed record SessionDto(
     bool IsWarm = false,
     bool CaptureNetwork = false,
     string? NetworkProfile = null,
-    bool CanControl = false);
+    bool CanControl = false,
+    SessionConfigurationDto? Configuration = null);
+
+/// <summary>
+/// What the session ran with, kept to start a comparable one later. The same image, settings and resources make
+/// a run comparable, not identical: page content, timing and the host's load still differ.
+/// </summary>
+/// <param name="Image">The container image, including its version. Null for Android.</param>
+/// <param name="Template">The template and version it was started from, e.g. <c>checkout@3</c>.</param>
+/// <param name="AgentVersion">The version of the node agent that started it.</param>
+/// <param name="NodeSystem">Operating system and architecture of that node.</param>
+public sealed record SessionConfigurationDto(
+    string? Image, int TimeoutMinutes, string? Template, SessionSettings? Settings, string? AgentVersion, string? NodeSystem);
 
 /// <param name="Profile">A name from <see cref="NetworkProfiles"/>, or null for the real connection.</param>
 public sealed record SetNetworkProfileRequest(string? Profile);
@@ -108,7 +125,17 @@ public sealed record SessionQuery(
     string? Engine = null,
     Guid? TestRunId = null,
     int Limit = 200,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    DateTimeOffset? Before = null);
+
+/// <param name="Before">Only runs that started earlier: pass the last <c>startedAt</c> to get the next page.</param>
+public sealed record TestRunQuery(
+    string? Status = null,
+    string? Branch = null,
+    string? Search = null,
+    Guid? ProjectId = null,
+    DateTimeOffset? Before = null,
+    int Limit = 50);
 
 public sealed record CreateTestRunRequest(
     string Name,
@@ -137,7 +164,8 @@ public sealed record TestRunDto(
     int CompletedSessions,
     int FailedSessions,
     int ActiveSessions,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    TestResultCountsDto? Results = null);
 
 /// <summary>Evidence together with the session it came from, for browsing across sessions.</summary>
 public sealed record ArtifactListItemDto(
@@ -149,4 +177,5 @@ public sealed record ArtifactListItemDto(
 
 public sealed record TestRunDetailDto(
     TestRunDto Run,
-    IReadOnlyList<SessionDto> Sessions);
+    IReadOnlyList<SessionDto> Sessions,
+    IReadOnlyList<TestReportDto>? Reports = null);

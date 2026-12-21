@@ -1,10 +1,12 @@
 import { useCallback, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import type { TestRunDto } from '../api/types'
-import { ResultBar } from '../components/ResultBar'
+import type { TestReportDto, TestRunDto } from '../api/types'
+import { ResultBar, TestCounts } from '../components/ResultBar'
+import { RunResults } from '../components/RunResults'
 import { SessionsTable } from '../components/SessionsTable'
 import { StatusBadge } from '../components/StatusBadge'
 import { Empty, ErrorBox, Facts, PageHeader, Polled, Section, buttonClass } from '../components/ui'
+import { formatDateTime } from '../lib/format'
 import { formatDuration } from '../lib/sessions'
 import { useAuth } from '../lib/auth'
 import { usePolling } from '../lib/usePolling'
@@ -26,7 +28,7 @@ export function RunDetail({ id }: { id: string }) {
 
   return (
     <Polled state={detail}>
-      {({ run, sessions }) => (
+      {({ run, sessions, reports }) => (
         <>
           <PageHeader
             title={run.name}
@@ -46,15 +48,23 @@ export function RunDetail({ id }: { id: string }) {
           {error && <ErrorBox>{error}</ErrorBox>}
 
           <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="min-w-0 space-y-10">
+            <RunResults run={run} version={reports?.length ?? 0} />
             <Section title="Sessions">
               {sessions.length > 0 ? (
-                <SessionsTable sessions={sessions} />
+                <div className="overflow-x-auto">
+                  <SessionsTable sessions={sessions} />
+                </div>
               ) : (
-                <Empty title="No sessions in this run yet">Pick this run under Labels when you start a new session.</Empty>
+                <Empty title="No sessions in this run yet">
+                  Start one with <code className="font-mono text-xs">crosslab sessions create chrome --run {id}</code>, or pick this run under Labels on
+                  New session.
+                </Empty>
               )}
             </Section>
+            </div>
             <Section title="Details">
-              <Facts items={facts(run)} />
+              <Facts items={facts(run, reports ?? [])} />
             </Section>
           </div>
         </>
@@ -63,9 +73,10 @@ export function RunDetail({ id }: { id: string }) {
   )
 }
 
-function facts(run: TestRunDto): [string, ReactNode][] {
+function facts(run: TestRunDto, reports: TestReportDto[]): [string, ReactNode][] {
   const items: [string, ReactNode][] = [
-    ['Result', <ResultBar key="result" run={run} />],
+    ['Tests', <TestCounts key="tests" counts={run.results} />],
+    ['Sessions', <ResultBar key="result" run={run} />],
     ['Started', new Date(run.startedAt).toLocaleString()],
     ['Duration', formatDuration(run.startedAt, run.endedAt)],
     ['Branch', run.branch ?? 'None'],
@@ -73,6 +84,7 @@ function facts(run: TestRunDto): [string, ReactNode][] {
   ]
   if (run.externalId) items.push(['External ID', run.externalId])
   if (run.tags.length > 0) items.push(['Tags', run.tags.join(', ')])
+  for (const r of reports) items.push([r.fileName ?? r.format, `${r.counts.total} tests, imported ${formatDateTime(r.importedAt)}`])
   items.push(['Run ID', <code key="id" className="font-mono text-xs break-all">{run.id}</code>])
   return items
 }

@@ -1,11 +1,9 @@
-# Example: run a Selenium suite on a CrossLab server from GitHub Actions.
+# Example: run a test suite on a CrossLab server from GitHub Actions.
 # Copy to .github/workflows/ in your own repository. It is not part of CrossLab's CI.
 #
-# Repository secrets and variables:
+# Repository settings:
 #   CROSSLAB_URL      (variable) e.g. https://crosslab.example.com
-#   CROSSLAB_API_KEY  (secret)   a key with sessions:create, sessions:view, sessions:control, runs:write
-#                               created with: crosslab keys create ci --scope sessions:create --scope sessions:view \
-#                                             --scope sessions:control --scope runs:view --scope runs:write --days 90
+#   CROSSLAB_API_KEY  (secret)   a key with sessions:view, sessions:create, sessions:control, runs:view and runs:write
 name: UI tests on CrossLab
 
 on:
@@ -17,55 +15,24 @@ permissions:
 
 jobs:
   ui-tests:
-    runs-on: ubuntu-latest
+    # Pull requests from forks get no secrets, so they cannot run this.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest # Use a self-hosted runner if the server is not reachable from the internet.
     timeout-minutes: 30
-    env:
-      CROSSLAB_URL: ${{ vars.CROSSLAB_URL }}
-      CROSSLAB_API_KEY: ${{ secrets.CROSSLAB_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
         with:
-          dotnet-version: "10.0.x"
+          distribution: temurin
+          java-version: 21
 
-      # The CLI is a .NET tool. Until it is published to a feed, build it from a CrossLab checkout:
-      #   dotnet pack src/Cli/CrossLab.Cli -o ./tools && dotnet tool install --global --add-source ./tools CrossLab.Cli
-      - name: Install the CrossLab CLI
-        run: dotnet tool install --global CrossLab.Cli --add-source ./tools
-
-      - name: Open a test run
-        env: # Never put these into the script itself: whoever opens the pull request chooses the branch name.
-          RUN_NAME: PR ${{ github.event.number }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: |
-          run=$(crosslab runs create "$RUN_NAME" --branch "$BRANCH" --commit "$GITHUB_SHA")
-          echo "CROSSLAB_RUN=$run" >> "$GITHUB_ENV"
-
-      - name: Start a browser
-        run: |
-          crosslab sessions create chrome --run "$CROSSLAB_RUN" --name "checkout flow" --wait --json > session.json
-          echo "::add-mask::$(jq -r .webDriverUrl session.json)"
-          echo "SELENIUM_REMOTE_URL=$(jq -r .webDriverUrl session.json)" >> "$GITHUB_ENV"
-          echo "CROSSLAB_SESSION=$(jq -r .session.id session.json)" >> "$GITHUB_ENV"
-          rm session.json
-
-      # Your tests read SELENIUM_REMOTE_URL and create a RemoteWebDriver with it.
-      - name: Run the tests
-        run: dotnet test tests/UiTests
-
-      - name: Collect evidence
-        if: always()
-        run: |
-          crosslab sessions stop "$CROSSLAB_SESSION" || true
-          sleep 10
-          crosslab artifacts download "$CROSSLAB_SESSION" --out evidence || true
-
-      - name: Close the test run
-        if: always()
-        run: crosslab runs complete "$CROSSLAB_RUN" --status ${{ job.status == 'success' && 'Completed' || 'Failed' }}
-
-      - uses: actions/upload-artifact@v4
-        if: always()
+      # Opens a run, starts Chrome, sets CROSSLAB_WEBDRIVER_URL for the command, then imports the
+      # results, saves the evidence and closes the run.
+      - uses: vemuladheeraj/crosslab/integrations/github-action@v0.2.0
         with:
-          name: crosslab-evidence
-          path: evidence
+          url: ${{ vars.CROSSLAB_URL }}
+          api-key: ${{ secrets.CROSSLAB_API_KEY }}
+          environment: chrome
+          command: mvn --batch-mode test
+          results: target/surefire-reports/*.xml
+          evidence: evidence

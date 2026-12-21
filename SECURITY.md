@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-CrossLab is pre-1.0. Only the latest commit on `main` receives security fixes.
+CrossLab is a beta. The latest release and the latest commit on `main` receive security fixes.
 
 ## Reporting a vulnerability
 
@@ -16,7 +16,7 @@ Report vulnerabilities privately through GitHub's **Report a vulnerability** but
 
 We aim to acknowledge reports within 5 working days and to agree on a disclosure timeline with you.
 
-## Current security model (Phase 5)
+## Current security model
 
 CrossLab is a self-hosted, multi-user platform. It is built for a trusted organization's own
 infrastructure, with HTTPS in front (see [docs/deployment.md](docs/deployment.md)). It has not had an
@@ -56,6 +56,18 @@ external security audit.
   refuses private, loopback, link-local and reserved addresses after name resolution.
 - Evidence is downloaded with `nosniff` and `Content-Disposition: attachment`, size-limited and expires.
   Network logs keep header values only for an allow-list of harmless headers and redact query values.
+
+### Installation, clients and extensions
+
+- `crosslab setup` makes every secret with the system's random generator and never prints one. The installers check SHA-256 checksums; programs and
+  packages are not signed.
+- The command line stores its login encrypted for the Windows account, or in a file that only you can read. The SDKs leave keys and session
+  addresses out of errors and printed objects.
+- The dashboard's API reference uses your sign-in cookie. It never shows, asks for or stores a key.
+- Extensions are JSON manifests that only the operator can install. CrossLab loads no code from them. Webhooks are signed, need HTTPS by default, and
+  carry no credentials.
+- Test reports are parsed without external entities or DTDs, and are limited in size.
+- The support bundle needs the permission `organization:manage`, is audited, and leaves out secrets, session addresses and evidence.
 
 ### Limits you must know
 

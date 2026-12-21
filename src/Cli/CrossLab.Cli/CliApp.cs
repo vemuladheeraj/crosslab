@@ -8,15 +8,15 @@ using CrossLab.Contracts.Sessions;
 
 namespace CrossLab.Cli;
 
-/// <summary>The <c>crosslab</c> command. Exit codes: 0 done, 1 failed, 2 usage, 3 sign-in needed, 4 not allowed, 5 not found.</summary>
+/// <summary>The <c>crosslab</c> command. Exit codes: 0 done, 1 failed, 2 usage, 3 sign-in needed, 4 not allowed,
+/// 5 not found, 6 server not reachable, 7 a limit is reached, 130 cancelled.</summary>
 internal sealed partial class CliApp(CliEnvironment environment)
 {
     private static readonly HashSet<string> Flags = new(StringComparer.Ordinal)
     {
         "json", "wait", "all", "capture-network", "record-video", "password-stdin", "api-key-stdin", "help",
+        "yes", "dry-run", "no-start", "internal-tls", "skip-backup", "check",
     };
-
-    private static readonly string[] EndedStates = ["Stopped", "Failed", "Expired", "Completed", "Cancelled"];
 
     private static readonly JsonSerializerOptions Indented = new(CrossLabClient.Json) { WriteIndented = true };
 
@@ -29,6 +29,13 @@ internal sealed partial class CliApp(CliEnvironment environment)
     {
         try
         {
+            if (args is ["--version" or "-v"])
+            {
+                Out.WriteLine(OwnVersion);
+                return 0;
+            }
+
+            _json = args.Contains("--json"); // For problems with the arguments themselves.
             _args = Arguments.Parse(args, Flags);
             _json = _args.Flag("json");
             if (_args.Words.Count == 0 || _args.Flag("help") || _args.Words[0] is "help" or "-h")
@@ -37,26 +44,53 @@ internal sealed partial class CliApp(CliEnvironment environment)
                 return _args.Words.Count == 0 ? 2 : 0;
             }
 
-            ImplyVerb(_args.Words);
-            await DispatchAsync(_args.Words[0], _args.Words.Count > 1 ? _args.Words[1] : null, cancellationToken).ConfigureAwait(false);
-            return 0;
+            Normalize(_args.Words);
+            await DispatchAsync(cancellationToken).ConfigureAwait(false);
+            return _exitCode;
         }
         catch (CliException ex)
         {
-            environment.Error.WriteLine($"crosslab: {ex.Message}");
-            return ex.ExitCode;
+            return Fail(ex.Message, ex.ExitCode);
         }
         catch (HttpRequestException ex)
         {
-            environment.Error.WriteLine($"crosslab: cannot reach the server: {ex.Message}");
-            return 1;
+            return Fail($"cannot reach the server: {ex.InnerException?.Message ?? ex.Message}", 6);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Fail("the server did not answer in time.", 6);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Fail(ex.Message, 1);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            environment.Error.WriteLine("crosslab: cancelled.");
-            return 130;
+            return Fail("cancelled.", 130);
         }
     }
+
+    private int _exitCode;
+
+    /// <summary>One line for people. With --json an object, so that scripts can tell the problems apart.</summary>
+    private int Fail(string message, int code)
+    {
+        environment.Error.WriteLine(_json
+            ? JsonSerializer.Serialize(new { error = new { code = ErrorCodes.GetValueOrDefault(code, "failed"), exitCode = code, message } }, CrossLabClient.Json)
+            : $"crosslab: {message}");
+        return code;
+    }
+
+    private static readonly Dictionary<int, string> ErrorCodes = new()
+    {
+        [2] = "usage",
+        [3] = "sign-in-needed",
+        [4] = "not-allowed",
+        [5] = "not-found",
+        [6] = "unreachable",
+        [7] = "limit-reached",
+        [130] = "cancelled",
+    };
 
     /// <summary>"crosslab sessions &lt;id&gt;" means show, "crosslab artifacts &lt;id&gt;" means list.</summary>
     internal static void ImplyVerb(List<string> words)
@@ -75,46 +109,6 @@ internal sealed partial class CliApp(CliEnvironment environment)
         }
     }
 
-    private Task DispatchAsync(string command, string? sub, CancellationToken ct) => (command, sub) switch
-    {
-        ("version", _) => Done(() => Out.WriteLine(typeof(CliApp).Assembly.GetName().Version?.ToString(3))),
-        ("login", _) => LoginAsync(ct),
-        ("logout", _) => LogoutAsync(ct),
-        ("whoami", _) => WhoAmIAsync(ct),
-        ("status", _) => StatusAsync(ct),
-        ("orgs", "list" or null) => OrganizationsAsync(ct),
-        ("orgs", "use") => UseOrganizationAsync(ct),
-        ("projects", "list" or null) => ProjectsAsync(ct),
-        ("projects", "use") => UseProjectAsync(ct),
-        ("envs", "list" or null) => EnvironmentsAsync(ct),
-        ("nodes", "list" or null) => NodesAsync(ct),
-        ("nodes", "show") => NodeAsync(ct),
-        ("nodes", "diagnose") => DiagnoseNodesAsync(ct),
-        ("devices", "list" or null) => DevicesAsync(ct),
-        ("sessions", "list" or null) => SessionsAsync(ct),
-        ("sessions", "show") => SessionAsync(ct),
-        ("sessions", "create") => CreateSessionAsync(ct),
-        ("sessions", "wait") => WaitSessionAsync(ct),
-        ("sessions", "stop") => StopSessionAsync(ct),
-        ("sessions", "events") => EventsAsync(ct),
-        ("artifacts", "list" or null) => ArtifactsAsync(ct),
-        ("artifacts", "download") => DownloadAsync(ct),
-        ("runs", "list" or null) => RunsAsync(ct),
-        ("runs", "show") => RunAsync(ct),
-        ("runs", "create") => CreateRunAsync(ct),
-        ("runs", "complete") => CompleteRunAsync(ct),
-        ("keys", "list" or null) => KeysAsync(ct),
-        ("keys", "create") => CreateKeyAsync(ct),
-        ("keys", "revoke") => RevokeKeyAsync(ct),
-        _ => throw new CliException($"Unknown command '{string.Join(' ', _args.Words.Take(2))}'. See 'crosslab help'.", 2),
-    };
-
-    private static Task Done(Action action)
-    {
-        action();
-        return Task.CompletedTask;
-    }
-
     // ----- Sign-in and context -----
 
     private async Task LoginAsync(CancellationToken ct)
@@ -125,9 +119,12 @@ internal sealed partial class CliApp(CliEnvironment environment)
         var email = _args.Option("email");
         var keyFromStdin = _args.Flag("api-key-stdin");
         var passwordFromStdin = _args.Flag("password-stdin");
+        var ca = _args.Option("ca-certificate");
         _args.RejectUnknown();
 
         config.ForgetCredentials();
+        config.CaCertificate = ca is not null ? Path.GetFullPath(ca)
+            : config.Url == NormalizeUrl(url).AbsoluteUri ? config.CaCertificate : null;
         config.Url = NormalizeUrl(url).AbsoluteUri;
         using var client = new CrossLabClient(environment, config, NormalizeUrl(url), apiKey: null);
         string who;
@@ -159,11 +156,14 @@ internal sealed partial class CliApp(CliEnvironment environment)
         }
 
         config.Save(environment.ConfigDirectory);
-        Out.WriteLine($"Signed in to {config.Url} as {who}.");
-        if (!OperatingSystem.IsWindows())
+        Print(new { url = config.Url, account = who, credential = config.CredentialKind }, () =>
         {
-            Out.WriteLine($"The credential is stored in {CliConfig.PathIn(environment.ConfigDirectory)}, readable only by you.");
-        }
+            Out.WriteLine($"Signed in to {config.Url} as {who}.");
+            if (!OperatingSystem.IsWindows())
+            {
+                Out.WriteLine($"The credential is stored in {CliConfig.PathIn(environment.ConfigDirectory)}, readable only by you.");
+            }
+        });
     }
 
     private async Task LogoutAsync(CancellationToken ct)
@@ -178,7 +178,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
 
         config.ForgetCredentials();
         config.Save(environment.ConfigDirectory);
-        Out.WriteLine("Signed out. API keys stay valid until they are revoked in CrossLab.");
+        Print(new { signedOut = true }, () => Out.WriteLine("Signed out. API keys stay valid until they are revoked in CrossLab."));
     }
 
     private async Task WhoAmIAsync(CancellationToken ct)
@@ -230,7 +230,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
 
         (config.OrganizationId, config.ProjectId) = (match.OrganizationId, null);
         config.Save(environment.ConfigDirectory);
-        Out.WriteLine($"Using {match.Name}.");
+        Print(match, () => Out.WriteLine($"Using {match.Name}."));
     }
 
     private async Task ProjectsAsync(CancellationToken ct)
@@ -264,7 +264,8 @@ internal sealed partial class CliApp(CliEnvironment environment)
         }
 
         config.Save(environment.ConfigDirectory);
-        Out.WriteLine(config.ProjectId is null ? "New sessions and runs go to the organization's default project." : $"Using project {wanted}.");
+        Print(new { projectId = config.ProjectId }, () => Out.WriteLine(
+            config.ProjectId is null ? "New sessions and runs go to the organization's default project." : $"Using project {wanted}."));
     }
 
     // ----- Fleet -----
@@ -407,14 +408,26 @@ internal sealed partial class CliApp(CliEnvironment environment)
         Print(session, () => PrintSession(session));
     }
 
-    private async Task CreateSessionAsync(CancellationToken ct)
+    /// <summary>The session that the options describe.</summary>
+    private CreateSessionRequest SessionRequest(bool hasEnvironment, int wordIndex)
     {
-        var environmentId = _args.Word(2, "environment, such as chrome, firefox, playwright-chromium or android (see 'crosslab envs')");
-        var request = new CreateSessionRequest(
+        var template = _args.Option("template");
+        var environmentId = template is null || hasEnvironment
+            ? _args.Word(wordIndex, "environment, such as chrome, firefox, playwright-chromium or android (see 'crosslab envs')")
+            : string.Empty;
+        var settings = new SessionSettings(Locale: _args.Option("locale"), TimeZone: _args.Option("time-zone"));
+        if (_args.Option("screen") is { } screen)
+        {
+            settings = screen.Split('x') is [var width, var height] && int.TryParse(width, out var w) && int.TryParse(height, out var h)
+                ? settings with { ScreenWidth = w, ScreenHeight = h }
+                : throw new CliException("--screen must look like 1600x900.", 2);
+        }
+
+        return new CreateSessionRequest(
             environmentId,
-            _args.Option("mode") ?? "Automated",
+            _args.Option("mode") ?? (template is null ? "Automated" : string.Empty),
             _args.Number("timeout"),
-            Cpu: _args.Option("cpu") is { } cpu ? double.Parse(cpu, CultureInfo.InvariantCulture) : null,
+            Cpu: _args.Option("cpu") is { } cpu ? Decimal(cpu, "cpu") : null,
             MemoryMb: _args.Number("memory"),
             RecordVideo: _args.Flag("record-video"),
             TestRunId: _args.Option("run") is { } run ? Guid(run, "run ID") : null,
@@ -423,7 +436,14 @@ internal sealed partial class CliApp(CliEnvironment environment)
             AvdName: _args.Option("avd"),
             ProjectId: CurrentProject(),
             CaptureNetwork: _args.Flag("capture-network"),
-            NetworkProfile: _args.Option("network"));
+            NetworkProfile: _args.Option("network"),
+            Template: template,
+            Settings: settings.IsEmpty() ? null : settings);
+    }
+
+    private async Task CreateSessionAsync(CancellationToken ct)
+    {
+        var request = SessionRequest(hasEnvironment: _args.Words.Count > 2, wordIndex: 2);
         var wait = _args.Flag("wait");
         var waitSeconds = _args.Number("wait-timeout") ?? 600;
         using var client = Connect();
@@ -453,7 +473,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
     }
 
     /// <summary>Waits until a session can be used or has ended. Fails if it ended without becoming ready.</summary>
-    private static async Task<SessionDto> WaitAsync(CrossLabClient client, Guid id, int seconds, CancellationToken ct)
+    private async Task<SessionDto> WaitAsync(CrossLabClient client, Guid id, int seconds, CancellationToken ct)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(seconds);
         while (true)
@@ -464,7 +484,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
                 return session;
             }
 
-            if (EndedStates.Contains(session.State))
+            if (session.EndedAt is not null)
             {
                 throw new CliException($"Session {id} is {session.State.ToLowerInvariant()}: {session.FailureReason ?? "no reason given"}.");
             }
@@ -474,7 +494,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
                 throw new CliException($"Session {id} is still {session.State.ToLowerInvariant()} after {seconds} seconds.");
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+            await Task.Delay(environment.Pause, ct).ConfigureAwait(false);
         }
     }
 
@@ -499,7 +519,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
     private void PrintSession(SessionDto s) => Facts(
         ("ID", s.Id.ToString()), ("Environment", s.Android?.AvdName ?? $"{s.EnvironmentId} ({s.Browser} {s.BrowserVersion})"),
         ("State", s.State), ("Mode", s.Mode), ("Node", s.NodeName ?? "-"), ("Created", Ago(s.CreatedAt)),
-        ("Expires", s.ExpiresAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)), ("Network", s.NetworkProfile ?? "full speed"),
+        ("Expires", s.ExpiresAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)), ("Network", s.NetworkProfile ?? "full speed"),
         ("Failure", s.FailureReason ?? "-"));
 
     // ----- Artifacts -----
@@ -560,13 +580,19 @@ internal sealed partial class CliApp(CliEnvironment environment)
 
     private async Task RunsAsync(CancellationToken ct)
     {
+        var query = new List<string>();
+        AddQuery(query, "status", _args.Option("status"));
+        AddQuery(query, "branch", _args.Option("branch"));
+        AddQuery(query, "search", _args.Option("search"));
+        AddQuery(query, "projectId", CurrentProject()?.ToString());
+        AddQuery(query, "limit", _args.Option("limit") ?? "50");
         using var client = Connect();
-        var runs = await client.GetAsync<List<TestRunDto>>(ApiRoutes.Runs, ct).ConfigureAwait(false);
+        var runs = await client.GetAsync<List<TestRunDto>>($"{ApiRoutes.Runs}?{string.Join('&', query)}", ct).ConfigureAwait(false);
         Print(runs, () => Table(
-            ["ID", "NAME", "STATUS", "BRANCH", "SESSIONS", "STARTED"],
+            ["ID", "NAME", "STATUS", "BRANCH", "SESSIONS", "TESTS", "STARTED"],
             runs.Select(r => new[]
             {
-                r.Id.ToString(), r.Name, r.Status, r.Branch ?? "-", $"{r.CompletedSessions}/{r.TotalSessions}", Ago(r.StartedAt),
+                r.Id.ToString(), r.Name, r.Status, r.Branch ?? "-", $"{r.CompletedSessions}/{r.TotalSessions}", Counts(r.Results), Ago(r.StartedAt),
             })));
     }
 
@@ -574,16 +600,25 @@ internal sealed partial class CliApp(CliEnvironment environment)
     {
         var id = Guid(_args.Word(2, "run ID"), "run ID");
         using var client = Connect();
-        var run = await client.GetAsync<JsonElement>($"{ApiRoutes.Runs}/{id}", ct).ConfigureAwait(false);
-        Out.WriteLine(JsonSerializer.Serialize(run, Indented));
+        var detail = await client.GetAsync<TestRunDetailDto>($"{ApiRoutes.Runs}/{id}", ct).ConfigureAwait(false);
+        Print(detail, () =>
+        {
+            var run = detail.Run;
+            Facts(
+                ("ID", run.Id.ToString()), ("Name", run.Name), ("Status", run.Status), ("Branch", run.Branch ?? "-"), ("Commit", run.CommitSha ?? "-"),
+                ("Started", Ago(run.StartedAt)), ("Summary", run.Summary ?? "-"), ("Tests", Counts(run.Results)));
+            Out.WriteLine();
+            Table(["SESSION", "ENVIRONMENT", "STATE", "NAME"],
+                detail.Sessions.Select(x => new[] { x.Id.ToString(), x.Android?.AvdName ?? x.EnvironmentId, x.State, x.TestName ?? string.Empty }));
+        });
     }
 
     private async Task CreateRunAsync(CancellationToken ct)
     {
         var request = new CreateTestRunRequest(
             _args.Word(2, "run name"),
-            _args.Option("branch") ?? environment.Variable("GITHUB_REF_NAME"),
-            _args.Option("commit") ?? environment.Variable("GITHUB_SHA"),
+            _args.Option("branch") ?? CiBranch(),
+            _args.Option("commit") ?? CiCommit(),
             _args.Option("external-id"),
             _args.Options("tag") is { Count: > 0 } tags ? tags : null,
             CurrentProject());
@@ -612,7 +647,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
             keys.Select(k => new[]
             {
                 k.Id.ToString(), k.Name, k.Prefix, k.Status, string.Join(' ', k.Scopes),
-                k.ExpiresAt?.ToLocalTime().ToString("d", CultureInfo.CurrentCulture) ?? "never", k.LastUsedAt is { } used ? Ago(used) : "never",
+                k.ExpiresAt?.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "never", k.LastUsedAt is { } used ? Ago(used) : "never",
             })));
     }
 
@@ -640,7 +675,7 @@ internal sealed partial class CliApp(CliEnvironment environment)
         var id = Guid(_args.Word(2, "key ID"), "key ID");
         using var client = Connect();
         await client.DeleteAsync($"{ApiRoutes.ApiKeys}/{id}", ct).ConfigureAwait(false);
-        Out.WriteLine($"Key {id} is revoked.");
+        Print(new { id, revoked = true }, () => Out.WriteLine($"Key {id} is revoked."));
     }
 
     // ----- Plumbing -----
@@ -678,6 +713,10 @@ internal sealed partial class CliApp(CliEnvironment environment)
 
     private static Guid Guid(string text, string what) =>
         System.Guid.TryParse(text, out var id) ? id : throw new CliException($"'{text}' is not a valid {what}.", 2);
+
+    private static double Decimal(string text, string option) =>
+        double.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) ? value
+            : throw new CliException($"--{option} must be a number such as 1.5.", 2);
 
     private static void AddQuery(List<string> query, string name, string? value)
     {

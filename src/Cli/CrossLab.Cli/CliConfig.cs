@@ -15,6 +15,9 @@ internal sealed class CliConfig
 
     public Guid? ProjectId { get; set; }
 
+    /// <summary>A PEM file with a certificate authority to trust, for servers with a private one.</summary>
+    public string? CaCertificate { get; set; }
+
     /// <summary><c>apikey</c> or <c>password</c>, which stores a refresh token.</summary>
     public string? CredentialKind { get; set; }
 

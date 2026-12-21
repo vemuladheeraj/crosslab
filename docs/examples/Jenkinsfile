@@ -1,0 +1,42 @@
+// Example: run a test suite on a CrossLab server from Jenkins.
+//
+// Needs a Linux agent with curl, a JDK and Maven, and a "Secret text" credential named crosslab-api-key:
+// a key with sessions:view, sessions:create, sessions:control, runs:view and runs:write.
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    environment {
+        CROSSLAB_URL = 'https://crosslab.example.com'
+        CROSSLAB_VERSION = '0.2.0'
+        CROSSLAB_INSTALL_DIR = "${WORKSPACE}/.crosslab"
+    }
+
+    stages {
+        stage('Install the crosslab command') {
+            steps {
+                // The installer checks the program against the release's SHA256SUMS.
+                sh 'curl -fsSLO "https://github.com/vemuladheeraj/crosslab/releases/download/v$CROSSLAB_VERSION/install.sh"'
+                sh 'sh install.sh'
+            }
+        }
+        stage('Test') {
+            environment {
+                CROSSLAB_API_KEY = credentials('crosslab-api-key')
+            }
+            steps {
+                sh '.crosslab/crosslab exec chrome --results "target/surefire-reports/*.xml" --evidence evidence -- mvn --batch-mode test'
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml'
+            archiveArtifacts allowEmptyArchive: true, artifacts: 'evidence/**'
+        }
+    }
+}

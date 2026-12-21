@@ -4,6 +4,7 @@ import type { CreateSessionResponse, EnvironmentDto, SessionMode, TestRunDto } f
 import { Empty, ErrorBox, PageHeader, Polled, buttonClass, fieldClass, secondaryButtonClass } from '../components/ui'
 import { androidEnvironment, listAndroidAvds } from '../lib/android'
 import { formatMemory } from '../lib/format'
+import { parseSettings } from '../lib/templates'
 import { useAuth } from '../lib/auth'
 import { usePolling } from '../lib/usePolling'
 
@@ -60,6 +61,12 @@ function Form({
   const [testRunId, setTestRunId] = useState('')
   const [testName, setTestName] = useState('')
   const [tags, setTags] = useState('')
+  const [screen, setScreen] = useState('')
+  const [locale, setLocale] = useState('')
+  const [timeZone, setTimeZone] = useState('')
+  const [templateName, setTemplateName] = useState('')
+  const [saved, setSaved] = useState<string>()
+  const { can } = useAuth()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const environment = environments.find((e) => e.id === selected) ?? environments[0]!
@@ -69,6 +76,32 @@ function Form({
   const avd = avds.includes(selectedAvd) ? selectedAvd : avds[0]
   const effectiveMode: SessionMode = isSelenium ? mode : 'Automated'
 
+  const canSetLocale = isSelenium && environment.browser !== 'firefox'
+  const setup = () => ({
+    environmentId: environment.id,
+    mode: effectiveMode,
+    timeoutMinutes: timeout,
+    cpu: cpu ? Number(cpu) : undefined,
+    memoryMb: memory ? Number(memory) : undefined,
+    recordVideo: isSelenium && recordVideo,
+    avdName: isAndroid ? avd : undefined,
+    settings: isAndroid ? undefined : parseSettings(isSelenium ? screen : '', canSetLocale ? locale : '', timeZone),
+  })
+
+  const saveTemplate = async () => {
+    setBusy(true)
+    setError(undefined)
+    setSaved(undefined)
+    try {
+      const template = await api.saveTemplate(templateName.trim(), setup())
+      setSaved(`Saved as ${template.name}, version ${template.version}.`)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
     setBusy(true)
@@ -77,19 +110,15 @@ function Form({
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean)
-    api
-      .createSession({
-        environmentId: environment.id,
-        mode: effectiveMode,
-        timeoutMinutes: timeout,
-        cpu: cpu ? Number(cpu) : undefined,
-        memoryMb: memory ? Number(memory) : undefined,
-        recordVideo: isSelenium && recordVideo,
-        testRunId: testRunId || undefined,
-        testName: testName.trim() || undefined,
-        tags: parsedTags.length > 0 ? parsedTags : undefined,
-        avdName: isAndroid ? avd : undefined,
-      })
+    Promise.resolve()
+      .then(() =>
+        api.createSession({
+          ...setup(),
+          testRunId: testRunId || undefined,
+          testName: testName.trim() || undefined,
+          tags: parsedTags.length > 0 ? parsedTags : undefined,
+        }),
+      )
       .then(onCreated)
       .catch((e: Error) => {
         setError(e.message)
@@ -150,7 +179,7 @@ function Form({
         ) : (
           <p>
             {isAndroid
-              ? 'Automated only. The emulator starts, but there is no remote access to it yet.'
+              ? 'Use the device here in a live view, or connect an Appium test with the URL you get next.'
               : 'Automated only. Connect a Playwright client with the endpoint you get next.'}
           </p>
         )}
@@ -226,6 +255,47 @@ function Form({
           </Field>
         </div>
       </Group>
+
+      {!isAndroid && (
+        <Group title="Settings" hint="Optional. Leave empty for the browser's defaults.">
+          <div className="grid gap-4 sm:grid-cols-2">
+            {isSelenium && (
+              <Field label="Screen size">
+                <input className={fieldClass} placeholder="1920x1080" value={screen} onChange={(e) => setScreen(e.target.value)} />
+              </Field>
+            )}
+            <Field label="Time zone">
+              <input className={fieldClass} placeholder="Europe/Berlin" value={timeZone} onChange={(e) => setTimeZone(e.target.value)} />
+            </Field>
+            {canSetLocale && (
+              <Field label="Language, for automated sessions">
+                <input className={fieldClass} placeholder="de-DE" value={locale} onChange={(e) => setLocale(e.target.value)} />
+              </Field>
+            )}
+          </div>
+        </Group>
+      )}
+
+      {can('templates:manage') && (
+        <Group title="Save as a template" hint="Optional. Tests can then start this setup by its name.">
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Template name">
+              <input className={fieldClass} placeholder="checkout-chrome" maxLength={64} value={templateName} onChange={(e) => setTemplateName(e.target.value)} />
+            </Field>
+            <button type="button" className={secondaryButtonClass} disabled={busy || !templateName.trim()} onClick={() => void saveTemplate()}>
+              Save template
+            </button>
+          </div>
+          {saved && (
+            <p role="status">
+              {saved}{' '}
+              <a className="link" href="#/templates">
+                All templates
+              </a>
+            </p>
+          )}
+        </Group>
+      )}
 
       <div className="space-y-4 py-6 md:pl-[17rem]">
         {error && <ErrorBox>{error}</ErrorBox>}

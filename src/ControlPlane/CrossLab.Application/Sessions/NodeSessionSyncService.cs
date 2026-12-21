@@ -69,7 +69,8 @@ public sealed class NodeSessionSyncService(
                 session.RecordVideo,
                 session.AvdName,
                 session.CaptureNetwork,
-                session.NetworkProfile));
+                session.NetworkProfile,
+                session.Settings.ToContract()));
         }
 
         await SaveAsync(cancellationToken).ConfigureAwait(false);

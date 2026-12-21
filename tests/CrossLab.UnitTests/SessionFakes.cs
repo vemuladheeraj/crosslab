@@ -35,7 +35,8 @@ internal sealed class FakeSessionRepository : ISessionRepository
         Task.FromResult(Sessions.FirstOrDefault(s => s.Id == id));
 
     public Task<IReadOnlyList<BrowserSession>> ListFilteredAsync(
-        SessionState? state, string? browser, SessionEngine? engine, Guid? testRunId, Guid? projectId, int limit, CancellationToken cancellationToken) =>
+        SessionState? state, string? browser, SessionEngine? engine, Guid? testRunId, Guid? projectId, int limit, CancellationToken cancellationToken,
+        DateTimeOffset? before = null) =>
         Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Take(limit).ToList());
 
     public Task<IReadOnlyList<BrowserSession>> ListOpenAsync(CancellationToken cancellationToken) =>
@@ -89,8 +90,6 @@ internal sealed class FakeSessionRepository : ISessionRepository
     public void AddTestRun(TestRun run) => Runs.Add(run);
     public Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.FirstOrDefault(r => r.Id == id));
-    public Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<TestRun>>(Runs.Take(limit).ToList());
     public Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Where(s => s.TestRunId == testRunId).ToList());
     public Task<IReadOnlyList<BrowserSession>> ListSessionsForRunsAsync(IReadOnlyCollection<Guid> testRunIds, CancellationToken cancellationToken) =>

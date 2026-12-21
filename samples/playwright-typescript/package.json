@@ -1,0 +1,12 @@
+{
+  "name": "crosslab-playwright-sample",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@crosslab/client": "file:../../sdk/typescript",
+    "@playwright/test": "1.66.0"
+  }
+}

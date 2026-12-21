@@ -1,7 +1,6 @@
 namespace CrossLab.Contracts.Sessions;
 
 /// <summary>A simulated connection.</summary>
-/// <param name="EmulatorSpeed">The closest "up:down" speed in kbit/s for the Android emulator console.</param>
 public sealed record NetworkProfile(string Name, bool Offline, int LatencyMs, int DownloadBytesPerSecond, int UploadBytesPerSecond)
 {
     /// <summary>The body of chromedriver's network conditions command.</summary>
@@ -13,6 +12,7 @@ public sealed record NetworkProfile(string Name, bool Offline, int LatencyMs, in
         ["upload_throughput"] = UploadBytesPerSecond,
     };
 
+    /// <summary>The closest "up:down" speed in kbit/s for the Android emulator console.</summary>
     public string EmulatorSpeed =>
         $"{Math.Max(1, UploadBytesPerSecond * 8 / 1000)}:{Math.Max(1, DownloadBytesPerSecond * 8 / 1000)}";
 }

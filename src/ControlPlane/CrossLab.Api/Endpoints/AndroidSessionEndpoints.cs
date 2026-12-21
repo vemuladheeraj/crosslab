@@ -1,4 +1,3 @@
-using CrossLab.Infrastructure.Gateway;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -12,6 +11,7 @@ using CrossLab.Contracts;
 using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Identity;
 using CrossLab.Domain.Sessions;
+using CrossLab.Infrastructure.Gateway;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -27,21 +27,21 @@ internal static class AndroidSessionEndpoints
     {
         var group = app.MapGroup($"{ApiRoutes.Sessions}/{{id:guid}}/android").WithTags("Android").Require(Permissions.SessionsView);
         group.MapPost("/apps", InstallApkAsync)
-            .WithName("InstallAndroidApk")
+            .WithName("InstallAndroidApk").Accepts<IFormFile>("multipart/form-data").Produces<AndroidAppInstallResultDto>()
             .WithMetadata(new RequestSizeLimitAttribute(500L * 1024 * 1024));
-        group.MapPost("/apps/launch", LaunchAppAsync).WithName("LaunchAndroidApp");
-        group.MapPost("/apps/terminate", TerminateAppAsync).WithName("TerminateAndroidApp");
-        group.MapGet("/apps/{packageName}", InspectAppAsync).WithName("InspectAndroidApp");
-        group.MapDelete("/apps/{packageName}", UninstallAppAsync).WithName("UninstallAndroidApp");
-        group.MapPost("/logcat", CaptureLogcatAsync).WithName("CaptureAndroidLogcat");
-        group.MapGet("/recording", GetRecordingStatusAsync).WithName("GetAndroidRecordingStatus");
-        group.MapPost("/recording/start", StartRecordingAsync).WithName("StartAndroidRecording");
-        group.MapPost("/recording/stop", StopRecordingAsync).WithName("StopAndroidRecording");
-        group.MapPost("/stream", ConnectStreamAsync).WithName("ConnectAndroidStream");
-        group.MapGet("/device", GetDeviceAsync).WithName("GetAndroidDevice");
-        group.MapPut("/device", ChangeDeviceAsync).WithName("ChangeAndroidDevice");
-        group.MapGet("/ui", GetUiHierarchyAsync).WithName("GetAndroidUiHierarchy");
-        group.MapPost("/ui", SaveUiHierarchyAsync).WithName("SaveAndroidUiHierarchy");
+        group.MapPost("/apps/launch", LaunchAppAsync).WithName("LaunchAndroidApp").Produces<AndroidAppActionResultDto>();
+        group.MapPost("/apps/terminate", TerminateAppAsync).WithName("TerminateAndroidApp").Produces<AndroidAppActionResultDto>();
+        group.MapGet("/apps/{packageName}", InspectAppAsync).WithName("InspectAndroidApp").Produces<AndroidAppInfoDto>();
+        group.MapDelete("/apps/{packageName}", UninstallAppAsync).WithName("UninstallAndroidApp").Produces<AndroidAppActionResultDto>();
+        group.MapPost("/logcat", CaptureLogcatAsync).WithName("CaptureAndroidLogcat").Produces<ArtifactDto>();
+        group.MapGet("/recording", GetRecordingStatusAsync).WithName("GetAndroidRecordingStatus").Produces<AndroidRecordingStatusDto>();
+        group.MapPost("/recording/start", StartRecordingAsync).WithName("StartAndroidRecording").Produces<AndroidRecordingStatusDto>();
+        group.MapPost("/recording/stop", StopRecordingAsync).WithName("StopAndroidRecording").Produces<ArtifactDto>();
+        group.MapPost("/stream", ConnectStreamAsync).WithName("ConnectAndroidStream").Produces<AndroidStreamConnectionDto>();
+        group.MapGet("/device", GetDeviceAsync).WithName("GetAndroidDevice").Produces<AndroidDeviceInfoDto>();
+        group.MapPut("/device", ChangeDeviceAsync).WithName("ChangeAndroidDevice").Produces<AndroidDeviceSettingsResultDto>();
+        group.MapGet("/ui", GetUiHierarchyAsync).WithName("GetAndroidUiHierarchy").Produces<string>(contentType: "application/xml");
+        group.MapPost("/ui", SaveUiHierarchyAsync).WithName("SaveAndroidUiHierarchy").Produces<ArtifactDto>();
 
         // The browser cannot add headers to a WebSocket, so the signed ticket in the address is the credential.
         app.MapGet($"{ApiRoutes.Sessions}/{{id:guid}}/android/stream", StreamAsync)

@@ -25,7 +25,8 @@ public interface ISessionRepository
         Guid? testRunId,
         Guid? projectId,
         int limit,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        DateTimeOffset? before = null);
 
     /// <summary>Sessions that are not finished, or whose container removal is not yet confirmed.</summary>
     Task<IReadOnlyList<BrowserSession>> ListOpenAsync(CancellationToken cancellationToken);
@@ -56,8 +57,6 @@ public interface ISessionRepository
     void AddTestRun(TestRun run);
 
     Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken);
-
-    Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken);
 

@@ -10,6 +10,9 @@ $ErrorActionPreference = 'Stop'
 # Not a parameter default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there, which put the files elsewhere.
 if (-not $Directory) { $Directory = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..', 'deploy', 'secrets')) }
 New-Item -ItemType Directory -Force -Path $Directory | Out-Null
+# PowerShell 7 on Linux or macOS: only the owner may enter the folder. The files themselves stay readable,
+# because the API's container mounts them and runs as another user.
+if ((Get-Variable IsWindows -ErrorAction SilentlyContinue) -and -not $IsWindows) { chmod 700 $Directory }
 
 function New-Secret {
     $bytes = New-Object byte[] 32
@@ -21,8 +24,6 @@ function Set-SecretFile([string]$Name, [string]$Value) {
     $path = Join-Path $Directory $Name
     if (Test-Path $path) { Write-Host "kept     $Name"; return }
     [IO.File]::WriteAllText($path, $Value)
-    # PowerShell 7 on Linux or macOS: readable by the owner only.
-    if ((Get-Variable IsWindows -ErrorAction SilentlyContinue) -and -not $IsWindows) { chmod 600 $path }
     Write-Host "created  $Name"
 }
 

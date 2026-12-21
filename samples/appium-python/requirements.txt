@@ -1,0 +1,3 @@
+# In your own project: crosslab-client==0.2.0
+../../sdk/python
+Appium-Python-Client==6.7.12

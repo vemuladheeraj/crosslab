@@ -4,6 +4,7 @@ import type { AndroidAppInfoDto, ArtifactDto, CreateSessionResponse, SessionDto,
 import { AndroidDevicePanel } from '../components/AndroidDevicePanel'
 import { AndroidViewer } from '../components/AndroidViewer'
 import { BrowserViewer } from '../components/BrowserViewer'
+import { useCopy } from '../components/Code'
 import { FileList, Recording, Screenshots } from '../components/Evidence'
 import { StatusBadge } from '../components/StatusBadge'
 import { ErrorBox, Facts, PageHeader, Polled, Section, secondaryButtonClass } from '../components/ui'
@@ -272,6 +273,15 @@ function facts(session: SessionDto): [string, ReactNode][] {
   } else {
     items.push(['Recording', session.recordVideo ? 'On' : 'Off'])
   }
+  const ran = session.configuration
+  if (ran?.template) items.push(['Template', ran.template])
+  if (ran?.settings) {
+    const s = ran.settings
+    const text = [s.screenWidth && `${s.screenWidth}x${s.screenHeight}`, s.locale, s.timeZone, ...Object.entries(s.variables ?? {}).map(([k, v]) => `${k}=${v}`)]
+    items.push(['Settings', text.filter(Boolean).join(', ')])
+  }
+  if (ran?.image) items.push(['Image', <code key="image" className="font-mono text-xs break-all">{ran.image}</code>])
+  if (ran?.nodeSystem) items.push(['Ran on', `${ran.nodeSystem}${ran.agentVersion ? `, agent ${ran.agentVersion}` : ''}`])
   items.push(['Clean-up', humanize(session.cleanupState)])
   if (session.tags.length > 0) items.push(['Tags', session.tags.join(', ')])
   items.push(['Session ID', <code key="id" className="font-mono text-xs break-all">{session.id}</code>])
@@ -279,16 +289,7 @@ function facts(session: SessionDto): [string, ReactNode][] {
 }
 
 function ConnectionBox({ title, values, children }: { title: string; values: [label: string, value: string][]; children: ReactNode }) {
-  const [message, setMessage] = useState<string>()
-  // The clipboard API is missing on plain-http hosts other than localhost.
-  const copy = async (label: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setMessage(`${label} copied.`)
-    } catch {
-      setMessage('Copying is blocked here. Select the text and copy it yourself.')
-    }
-  }
+  const { message, copy } = useCopy()
 
   return (
     <section className="space-y-3 rounded bg-raised p-5">
@@ -299,13 +300,18 @@ function ConnectionBox({ title, values, children }: { title: string; values: [la
       {values.map(([label, value]) => (
         <div key={label} className="flex items-start gap-3">
           <code className="min-w-0 flex-1 rounded border border-line bg-page px-3 py-2 font-mono text-xs break-all">{value}</code>
-          <button type="button" className={secondaryButtonClass} onClick={() => void copy(label, value)}>
+          <button type="button" className={secondaryButtonClass} onClick={() => void copy(value, label)}>
             Copy {label === 'URL' ? 'URL' : label.toLowerCase()}
           </button>
         </div>
       ))}
       <p role="status" className="text-ink-soft empty:hidden">
         {message}
+      </p>
+      <p>
+        <a className="link" href="#/start">
+          Examples in C#, Python and TypeScript
+        </a>
       </p>
     </section>
   )

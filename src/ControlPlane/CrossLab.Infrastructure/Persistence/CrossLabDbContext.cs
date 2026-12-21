@@ -4,6 +4,7 @@ using CrossLab.Domain.Identity;
 using CrossLab.Domain.Nodes;
 using CrossLab.Domain.Reservations;
 using CrossLab.Domain.Sessions;
+using CrossLab.Infrastructure.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -15,7 +16,8 @@ namespace CrossLab.Infrastructure.Persistence;
 /// scope without an identity sees nothing at all. Users, memberships and sign-ins are not filtered because
 /// they are needed to establish the identity; their repositories take the organization explicitly.
 /// </summary>
-public sealed class CrossLabDbContext(DbContextOptions<CrossLabDbContext> options, AccessContext access) : DbContext(options)
+public sealed class CrossLabDbContext(
+    DbContextOptions<CrossLabDbContext> options, AccessContext access, IIntegrationEventSink? events = null) : DbContext(options)
 {
     public DbSet<ExecutionNode> Nodes => Set<ExecutionNode>();
 
@@ -28,6 +30,12 @@ public sealed class CrossLabDbContext(DbContextOptions<CrossLabDbContext> option
     public DbSet<SessionArtifact> SessionArtifacts => Set<SessionArtifact>();
 
     public DbSet<TestRun> TestRuns => Set<TestRun>();
+
+    public DbSet<TestReport> TestReports => Set<TestReport>();
+
+    public DbSet<TestResult> TestResults => Set<TestResult>();
+
+    public DbSet<SessionTemplate> Templates => Set<SessionTemplate>();
 
     public DbSet<Reservation> Reservations => Set<Reservation>();
 
@@ -63,9 +71,15 @@ public sealed class CrossLabDbContext(DbContextOptions<CrossLabDbContext> option
     /// <exception cref="ConcurrencyConflictException">Somebody else changed or created the same record first.</exception>
     public async Task SaveAsync(CancellationToken cancellationToken)
     {
+        // Read before saving, which resets the change tracker, and sent only if saving worked.
+        var changes = events is { HasReceivers: true } ? await IntegrationEventCollector.CollectAsync(this, cancellationToken).ConfigureAwait(false) : [];
         try
         {
             await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var change in changes)
+            {
+                events!.Publish(change);
+            }
         }
         catch (DbUpdateConcurrencyException ex)
         {
@@ -89,6 +103,8 @@ public sealed class CrossLabDbContext(DbContextOptions<CrossLabDbContext> option
         modelBuilder.Entity<AuditEvent>().HasQueryFilter(e => IsSystem || e.OrganizationId == CurrentOrganization);
         modelBuilder.Entity<ProjectMember>().HasQueryFilter(m => IsSystem || m.OrganizationId == CurrentOrganization);
 
+        modelBuilder.Entity<SessionTemplate>().HasQueryFilter(t => IsSystem || t.OrganizationId == CurrentOrganization);
+
         modelBuilder.Entity<Project>().HasQueryFilter(p =>
             IsSystem || (p.OrganizationId == CurrentOrganization && (AllProjects || VisibleProjects.Contains(p.Id))));
         modelBuilder.Entity<TestRun>().HasQueryFilter(r =>
@@ -102,5 +118,9 @@ public sealed class CrossLabDbContext(DbContextOptions<CrossLabDbContext> option
         // Events and evidence are visible exactly when their session is.
         modelBuilder.Entity<SessionEvent>().HasQueryFilter(e => IsSystem || Sessions.Any(s => s.Id == e.SessionId));
         modelBuilder.Entity<SessionArtifact>().HasQueryFilter(a => IsSystem || Sessions.Any(s => s.Id == a.SessionId));
+
+        // Results are visible exactly when their run is.
+        modelBuilder.Entity<TestReport>().HasQueryFilter(r => IsSystem || TestRuns.Any(t => t.Id == r.TestRunId));
+        modelBuilder.Entity<TestResult>().HasQueryFilter(r => IsSystem || TestRuns.Any(t => t.Id == r.TestRunId));
     }
 }

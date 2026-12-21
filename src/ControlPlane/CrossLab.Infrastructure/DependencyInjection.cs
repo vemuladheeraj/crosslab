@@ -1,5 +1,6 @@
 using CrossLab.Application.Abstractions;
 using CrossLab.Infrastructure.Artifacts;
+using CrossLab.Infrastructure.Extensions;
 using CrossLab.Infrastructure.Gateway;
 using CrossLab.Infrastructure.Identity;
 using CrossLab.Infrastructure.Persistence;
@@ -31,6 +32,8 @@ public static class DependencyInjection
         services.AddScoped<IOrganizationRepository, OrganizationRepository>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IReservationRepository, ReservationRepository>();
+        services.AddScoped<ITestResultRepository, TestResultRepository>();
+        services.AddScoped<ITemplateRepository, TemplateRepository>();
         services.AddSingleton<IPasswordHasher, IdentityPasswordHasher>();
         services.Configure<MailOptions>(configuration.GetSection(MailOptions.SectionName));
         services.AddSingleton<SmtpMailSender>();
@@ -41,6 +44,14 @@ public static class DependencyInjection
         services.AddHostedService<ArtifactEncryptionWorker>();
         services.AddSingleton<NodeConnections>();
         services.AddSingleton<INodeGateway, HttpNodeGateway>();
+
+        services.AddHttpClient(WebhookDispatcher.ClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
+            // A redirect could lead anywhere, including inside the installation's network.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+        services.AddSingleton<WebhookDispatcher>();
+        services.AddSingleton<IIntegrationEventSink>(p => p.GetRequiredService<WebhookDispatcher>());
+        services.AddHostedService(p => p.GetRequiredService<WebhookDispatcher>());
+        services.AddScoped<IInstallationProbe, InstallationProbe>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<CrossLabDbContext>("database", tags: [ReadinessTag]);

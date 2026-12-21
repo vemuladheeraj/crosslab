@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Identity;
@@ -22,15 +24,66 @@ internal sealed class CrossLabClient : IDisposable
         _environment = environment;
         _config = config;
         _apiKey = apiKey;
-        _http = environment.Handler is { } handler ? new HttpClient(handler, disposeHandler: false) : new HttpClient();
+        _http = CreateHttp(environment, config);
         _http.BaseAddress = baseUrl;
         _http.Timeout = TimeSpan.FromMinutes(5);
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("crosslab-cli", typeof(CrossLabClient).Assembly.GetName().Version?.ToString(3)));
+    }
+
+    /// <summary>An HTTP client that also trusts the configured certificate authority. Host names are always checked.</summary>
+    public static HttpClient CreateHttp(CliEnvironment environment, CliConfig config)
+    {
+        HttpClient http;
+        if (environment.Handler is { } handler)
+        {
+            http = new HttpClient(handler, disposeHandler: false);
+        }
+        else
+        {
+            var sockets = CreateHandler();
+            if ((environment.Variable("CROSSLAB_CA_CERTIFICATE") is { Length: > 0 } fromVariable ? fromVariable : config.CaCertificate) is { } file)
+            {
+                sockets.SslOptions.CertificateChainPolicy = Trust(file);
+            }
+
+            http = new HttpClient(sockets);
+        }
+
+        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("crosslab-cli", typeof(CrossLabClient).Assembly.GetName().Version?.ToString(3)));
+        return http;
+    }
+
+    /// <summary>Without cookies: the API sets one at registration, and would then treat every later request as a browser's.</summary>
+    internal static SocketsHttpHandler CreateHandler() => new() { UseCookies = false };
+
+    private static X509ChainPolicy Trust(string file)
+    {
+        // A private authority publishes no revocation list.
+        var policy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
+        try
+        {
+            policy.CustomTrustStore.ImportFromPemFile(file);
+        }
+        catch (Exception ex) when (ex is IOException or CryptographicException or UnauthorizedAccessException)
+        {
+            throw new CliException($"The certificate authority in {file} cannot be read. Give it again with 'crosslab login --ca-certificate <file>'.", 2);
+        }
+
+        return policy;
     }
 
     public Guid? OrganizationId { get; set; }
 
     public void Dispose() => _http.Dispose();
+
+    /// <summary>Sends a file as it is.</summary>
+    public async Task<T> UploadAsync<T>(string path, string file, CancellationToken cancellationToken)
+    {
+        var bytes = await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false);
+        using var response = await SendRawAsync(HttpMethod.Post, path, bytes, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
+        return await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken).ConfigureAwait(false)
+            ?? throw new CliException("The server sent an empty answer.");
+    }
 
     public Task<T> GetAsync<T>(string path, CancellationToken cancellationToken) =>
         SendAsync<T>(HttpMethod.Get, path, null, cancellationToken);
@@ -122,7 +175,12 @@ internal sealed class CrossLabClient : IDisposable
             request.Headers.Add(CrossLabHeaders.Organization, organization.ToString());
         }
 
-        if (body is not null)
+        if (body is byte[] file)
+        {
+            request.Content = new ByteArrayContent(file);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        }
+        else if (body is not null)
         {
             request.Content = JsonContent.Create(body, body.GetType(), options: Json);
         }
@@ -183,6 +241,9 @@ internal sealed class CrossLabClient : IDisposable
             HttpStatusCode.Unauthorized => new CliException($"Not signed in or the credential is not valid ({code}). Run 'crosslab login'.", 3),
             HttpStatusCode.Forbidden => new CliException($"Not allowed ({code}){(detail is null ? "." : ": " + detail)}", 4),
             HttpStatusCode.NotFound => new CliException($"Not found ({code}){(detail is null ? "." : ": " + detail)}", 5),
+            HttpStatusCode.TooManyRequests => new CliException($"A limit is reached ({code}){(detail is null ? "." : ": " + detail)}", 7),
+            HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout =>
+                new CliException($"The server is not ready ({code}){(detail is null ? "." : ": " + detail)}", 6),
             _ => new CliException($"The server refused the request ({code}){(detail is null ? "." : ": " + detail)}"),
         };
     }

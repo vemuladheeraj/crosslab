@@ -13,6 +13,9 @@ internal sealed class Arguments
 
     public List<string> Words { get; }
 
+    /// <summary>Everything after "--". Also at the end of <see cref="Words"/>.</summary>
+    public IReadOnlyList<string> Rest { get; private set; } = [];
+
     /// <param name="flags">Options that take no value.</param>
     public static Arguments Parse(IReadOnlyList<string> args, ISet<string> flags)
     {
@@ -22,7 +25,8 @@ internal sealed class Arguments
             var arg = args[i];
             if (arg == "--")
             {
-                parsed.Words.AddRange(args.Skip(i + 1));
+                parsed.Rest = [.. args.Skip(i + 1)];
+                parsed.Words.AddRange(parsed.Rest);
                 break;
             }
 
@@ -48,7 +52,7 @@ internal sealed class Arguments
             }
             else
             {
-                throw new CliException($"--{name} needs a value.");
+                throw new CliException($"--{name} needs a value.", 2);
             }
 
             if (!parsed._options.TryGetValue(name, out var values))
@@ -80,11 +84,11 @@ internal sealed class Arguments
         Option(name) is not { } text ? null
             : int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) && n >= 0
                 ? n
-                : throw new CliException($"--{name} must be a whole number.");
+                : throw new CliException($"--{name} must be a whole number.", 2);
 
     /// <summary>The word at a position, or an error naming what is missing.</summary>
     public string Word(int index, string what) =>
-        index < Words.Count ? Words[index] : throw new CliException($"Give the {what}.");
+        index < Words.Count ? Words[index] : throw new CliException($"Give the {what}.", 2);
 
     /// <summary>Refuses options that the command did not read, so typos do not pass silently.</summary>
     public void RejectUnknown()

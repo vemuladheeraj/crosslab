@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "id": "acme.run-notifier",
+  "version": "1.0.0",
+  "minCrossLab": "0.2.0",
+  "description": "Tells a small service about finished runs, and adds a template for phone-sized screens.",
+  "templates": {
+    "small-screen": {
+      "environmentId": "chrome",
+      "description": "Chrome with a narrow window",
+      "settings": { "screenWidth": 800, "screenHeight": 1200 }
+    }
+  },
+  "webhooks": [
+    {
+      "name": "runs",
+      "url": "http://host.docker.internal:8099/crosslab",
+      "events": ["run.completed", "results.imported"]
+    }
+  ]
+}

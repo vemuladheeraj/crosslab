@@ -2,7 +2,7 @@
 #
 #   docker compose -f docker-compose.yml -f deploy/compose.production.yml up -d --build
 #
-# Before the first start:
+# "crosslab setup --profile production" does all of this. By hand, before the first start:
 #   1. Point a DNS name at this host and set CROSSLAB_DOMAIN in .env (Caddy gets a certificate for it).
 #   2. Run scripts/new-production-secrets.ps1. It writes deploy/secrets/ (git-ignored), one file per secret:
 #        postgres_password, connection_string (uses the same password), registration_token,
@@ -16,11 +16,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${CROSSLAB_HTTP_PORT:-80}:80"
+      - "${CROSSLAB_HTTPS_PORT:-443}:443"
+      - "${CROSSLAB_HTTPS_PORT:-443}:443/udp"
     environment:
       CROSSLAB_DOMAIN: ${CROSSLAB_DOMAIN:?Set CROSSLAB_DOMAIN to the server's DNS name}
+      # Empty: a public certificate from Let's Encrypt. "tls internal": one from Caddy's own authority.
+      CROSSLAB_TLS: ${CROSSLAB_TLS:-}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -48,12 +50,12 @@ services:
       Nodes__RequireTls: "true"
       Auth__SetupToken: !reset null
       Artifacts__EncryptionKey: !reset null
-      Sessions__PublicUrl: https://${CROSSLAB_DOMAIN}/
-      Auth__DashboardUrl: https://${CROSSLAB_DOMAIN}/
+      Sessions__PublicUrl: ${CROSSLAB_PUBLIC_URL:-https://${CROSSLAB_DOMAIN}/}
+      Auth__DashboardUrl: ${CROSSLAB_PUBLIC_URL:-https://${CROSSLAB_DOMAIN}/}
       AllowedHosts: ${CROSSLAB_ALLOWED_HOSTS:?Set CROSSLAB_ALLOWED_HOSTS, e.g. crosslab.example.com;api}
       Auth__SecureCookies: "true"
       # Caddy and nginx sit in front; only their network may set X-Forwarded-For.
-      Proxy__TrustedNetworks__0: 172.30.250.0/24
+      Proxy__TrustedNetworks__0: ${CROSSLAB_SUBNET:-172.30.250.0/24}
       Proxy__ForwardLimit: "2"
       Logging__Console__FormatterName: json
       Logging__Console__FormatterOptions__TimestampFormat: "yyyy-MM-ddTHH:mm:ss.fffZ"
@@ -86,7 +88,7 @@ networks:
   default:
     ipam:
       config:
-        - subnet: 172.30.250.0/24
+        - subnet: ${CROSSLAB_SUBNET:-172.30.250.0/24}
 
 secrets:
   postgres_password:

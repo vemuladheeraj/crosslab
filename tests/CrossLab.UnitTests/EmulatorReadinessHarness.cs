@@ -64,10 +64,11 @@ internal sealed class EmulatorReadinessHarness : IAsyncDisposable
     /// <summary>Starts an emulator whose Android is fully booted, and waits for it.</summary>
     public async Task<EmulatorInstance> StartReadyAsync(string avdName = "crosslab_a")
     {
+        var others = Clock.CountTimers(HealthInterval);
         var instance = await StartAsync(avdName);
         Adb.Devices[SerialOf(instance)] = FakeDevice.Booted(avdName);
         Assert.True((await Readiness.WaitForReadyAsync(instance.InstanceId, CancellationToken.None)).IsReady);
-        await Clock.WaitForTimerAsync(HealthInterval);
+        await Clock.WaitForTimerAsync(HealthInterval, others + 1); // Its own check, not that of an emulator started before.
         return instance;
     }
 
@@ -140,23 +141,29 @@ internal sealed class TimerClock(DateTimeOffset start) : TimeProvider
         due.ForEach(t => t.Fire());
     }
 
-    /// <summary>Waits until the code under test has scheduled a timer of this length.</summary>
-    public async Task WaitForTimerAsync(TimeSpan length)
+    /// <summary>Timers of this length that are still to fire.</summary>
+    public int CountTimers(TimeSpan length)
+    {
+        lock (_sync)
+        {
+            return _timers.Count(t => t.Length == length && t.DueAt > _now);
+        }
+    }
+
+    /// <summary>Waits until the code under test has scheduled this many timers of this length.</summary>
+    public async Task WaitForTimerAsync(TimeSpan length, int count = 1)
     {
         for (var attempt = 0; attempt < 2000; attempt++)
         {
-            lock (_sync)
+            if (CountTimers(length) >= count)
             {
-                if (_timers.Any(t => t.Length == length && t.DueAt > _now))
-                {
-                    return;
-                }
+                return;
             }
 
             await Task.Delay(5);
         }
 
-        Assert.Fail($"No timer of {length} was scheduled.");
+        Assert.Fail($"Fewer than {count} timers of {length} were scheduled.");
     }
 
     private sealed class Entry(TimerClock clock, TimerCallback callback, object? state) : ITimer

@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using CrossLab.Application.Abstractions;
 using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Sessions;
@@ -13,18 +12,21 @@ public sealed class ArtifactService(
     IOptions<ArtifactOptions> options,
     TimeProvider clock)
 {
+    public int MaxBytesFor(ArtifactKind kind) =>
+        kind is ArtifactKind.Video or ArtifactKind.PlaywrightTrace ? options.Value.MaxVideoSizeBytes : options.Value.MaxSizeBytes;
+
     /// <returns>Null if the content is empty or larger than the limit.</returns>
     public async Task<SessionArtifact?> AddAsync(
-        Guid sessionId, ArtifactKind kind, ReadOnlyMemory<byte> content, CancellationToken cancellationToken, string? fileNameOverride = null)
+        Guid sessionId, ArtifactKind kind, byte[] content, CancellationToken cancellationToken, string? fileNameOverride = null)
     {
-        var limit = kind is ArtifactKind.Video or ArtifactKind.PlaywrightTrace
-            ? options.Value.MaxVideoSizeBytes
-            : options.Value.MaxSizeBytes;
-        if (content.IsEmpty || content.Length > limit)
-        {
-            return null;
-        }
+        using var stream = new MemoryStream(content, writable: false);
+        return await AddAsync(sessionId, kind, stream, cancellationToken, fileNameOverride).ConfigureAwait(false);
+    }
 
+    /// <returns>Null if the content is empty or larger than the limit.</returns>
+    public async Task<SessionArtifact?> AddAsync(
+        Guid sessionId, ArtifactKind kind, Stream content, CancellationToken cancellationToken, string? fileNameOverride = null)
+    {
         var now = clock.GetUtcNow();
         var id = Guid.NewGuid();
         var (defaultName, type) = kind switch
@@ -34,14 +36,21 @@ public sealed class ArtifactService(
             ArtifactKind.ContainerLog => ("container.log", "text/plain"),
             ArtifactKind.Logcat => ("logcat.txt", "text/plain"),
             ArtifactKind.Video => ("session.mp4", "video/mp4"),
+            ArtifactKind.NetworkLog => ("network.json", "application/json"),
+            ArtifactKind.UiHierarchy => ($"ui-hierarchy-{now:yyyyMMdd-HHmmss}.xml", "application/xml"),
+            ArtifactKind.Download => ("download.bin", "application/octet-stream"),
             ArtifactKind.PlaywrightTrace => ($"trace-{now:yyyyMMdd-HHmmss}.zip", "application/zip"),
             _ => ("session.json", "application/json"),
         };
 
         var name = SanitizeFileName(fileNameOverride) ?? defaultName;
-        await store.WriteAsync(sessionId, id, content, cancellationToken).ConfigureAwait(false);
+        if (await store.WriteAsync(sessionId, id, content, MaxBytesFor(kind), cancellationToken).ConfigureAwait(false) is not { } stored)
+        {
+            return null;
+        }
+
         var artifact = SessionArtifact.Create(
-            id, sessionId, kind, name, type, content.Length, Convert.ToHexStringLower(SHA256.HashData(content.Span)), now);
+            id, sessionId, kind, name, type, stored.SizeBytes, stored.Sha256, now);
         sessions.AddArtifact(artifact);
         return artifact;
     }
@@ -74,10 +83,23 @@ public sealed class ArtifactService(
         return (artifact, stream);
     }
 
-    public async Task<int> ApplyRetentionAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ArtifactListItemDto>> ListRecentAsync(
+        string? kind, Guid? projectId, DateTimeOffset? before, int limit, CancellationToken cancellationToken)
     {
-        var cutoff = clock.GetUtcNow().AddDays(-options.Value.RetentionDays);
-        var old = await sessions.ListArtifactsOlderThanAsync(cutoff, cancellationToken).ConfigureAwait(false);
+        ArtifactKind? parsed = Enum.TryParse<ArtifactKind>(kind, ignoreCase: true, out var k) && Enum.IsDefined(k) ? k : null;
+        var rows = await sessions.ListRecentArtifactsAsync(
+            parsed, projectId, before, Math.Clamp(limit, 1, 200), cancellationToken).ConfigureAwait(false);
+        return rows
+            .Select(r => new ArtifactListItemDto(ToDto(r.Artifact), r.Session.Id, r.Session.EnvironmentId, r.Session.TestName, r.Session.ProjectId))
+            .ToList();
+    }
+
+    /// <param name="organizationId">Null for every organization.</param>
+    /// <param name="days">Null for the installation's default.</param>
+    public async Task<int> ApplyRetentionAsync(Guid? organizationId, int? days, CancellationToken cancellationToken)
+    {
+        var cutoff = clock.GetUtcNow().AddDays(-(days ?? options.Value.RetentionDays));
+        var old = await sessions.ListArtifactsOlderThanAsync(organizationId, cutoff, cancellationToken).ConfigureAwait(false);
         foreach (var artifact in old)
         {
             store.Delete(artifact.SessionId, artifact.Id);

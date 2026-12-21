@@ -63,7 +63,10 @@ public sealed class GatewayOptions
 {
     public const string SectionName = "Agent:Gateway";
 
-    /// <summary>Where the session gateway listens. Loopback unless the control plane is on another host.</summary>
+    /// <summary>
+    /// Where the session gateway listens. Loopback unless the control plane is on another host. With https:// the
+    /// agent makes its own certificate, which the control plane pins; use that whenever it is not loopback.
+    /// </summary>
     [Required(AllowEmptyStrings = false)]
     public string ListenUrl { get; set; } = "http://127.0.0.1:5090";
 

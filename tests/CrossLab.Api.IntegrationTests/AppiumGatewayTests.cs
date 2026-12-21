@@ -139,7 +139,6 @@ public sealed class AppiumGatewayTests : IDisposable
                     "android:avd:crosslab_b",
                     "android:appium:enabled",
                     "android:appium:server:available",
-                    "android:appium:server:running",
                     "android:appium:driver:uiautomator2:available",
                 ],
                 "http://127.0.0.1:5090/")),
@@ -161,6 +160,7 @@ public sealed class AppiumGatewayTests : IDisposable
 
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
+            scope.ServiceProvider.GetRequiredService<CrossLab.Application.Identity.AccessContext>().UseSystem();
             await scope.ServiceProvider.GetRequiredService<SessionCoordinator>().TickAsync(CancellationToken.None);
         }
 

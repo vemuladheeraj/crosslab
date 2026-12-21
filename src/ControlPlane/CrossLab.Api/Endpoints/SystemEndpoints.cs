@@ -1,4 +1,5 @@
 using System.Reflection;
+using CrossLab.Api.Access;
 using CrossLab.Contracts;
 using CrossLab.Contracts.System;
 
@@ -15,7 +16,8 @@ internal static class SystemEndpoints
         app.MapGet(ApiRoutes.SystemInfo, (IHostEnvironment env, TimeProvider clock) =>
                 TypedResults.Ok(new SystemInfoDto("CrossLab", Version, env.EnvironmentName, clock.GetUtcNow())))
             .WithName("GetSystemInfo")
-            .WithTags("System");
+            .WithTags("System")
+            .Allow(AccessKind.Public);
         return app;
     }
 }

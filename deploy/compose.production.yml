@@ -1,0 +1,107 @@
+# Production overlay: HTTPS in front, nothing else published, secrets from files, JSON logs.
+#
+#   docker compose -f docker-compose.yml -f deploy/compose.production.yml up -d --build
+#
+# Before the first start:
+#   1. Point a DNS name at this host and set CROSSLAB_DOMAIN in .env (Caddy gets a certificate for it).
+#   2. Run scripts/new-production-secrets.ps1. It writes deploy/secrets/ (git-ignored), one file per secret:
+#        postgres_password, connection_string (uses the same password), registration_token,
+#        setup_token, metrics_token, artifact_key (encrypts evidence files)
+#   3. Set CROSSLAB_ALLOWED_HOSTS to the DNS name (and api, for the node agent).
+# See docs/deployment.md.
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CROSSLAB_DOMAIN: ${CROSSLAB_DOMAIN:?Set CROSSLAB_DOMAIN to the server's DNS name}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - dashboard
+    networks: [default]
+
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: !reset null
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+
+  api:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      # Each file in /run/secrets becomes the setting it is named after.
+      ConnectionStrings__CrossLab: !reset null
+      Nodes__RegistrationToken: !reset null
+      # Nodes whose gateway has no TLS get no sessions.
+      Nodes__RequireTls: "true"
+      Auth__SetupToken: !reset null
+      Artifacts__EncryptionKey: !reset null
+      Sessions__PublicUrl: https://${CROSSLAB_DOMAIN}/
+      Auth__DashboardUrl: https://${CROSSLAB_DOMAIN}/
+      AllowedHosts: ${CROSSLAB_ALLOWED_HOSTS:?Set CROSSLAB_ALLOWED_HOSTS, e.g. crosslab.example.com;api}
+      Auth__SecureCookies: "true"
+      # Caddy and nginx sit in front; only their network may set X-Forwarded-For.
+      Proxy__TrustedNetworks__0: 172.30.250.0/24
+      Proxy__ForwardLimit: "2"
+      Logging__Console__FormatterName: json
+      Logging__Console__FormatterOptions__TimestampFormat: "yyyy-MM-ddTHH:mm:ss.fffZ"
+      Logging__Console__FormatterOptions__UseUtcTimestamp: "true"
+    secrets:
+      - source: connection_string
+        target: ConnectionStrings__CrossLab
+      - source: registration_token
+        target: Nodes__RegistrationToken
+      - source: setup_token
+        target: Auth__SetupToken
+      - source: metrics_token
+        target: Metrics__Token
+      - source: artifact_key
+        target: Artifacts__EncryptionKey
+
+  dashboard:
+    ports: !reset []
+    restart: unless-stopped
+
+  node-agent:
+    environment:
+      Agent__RegistrationToken: !reset null
+      Logging__Console__FormatterName: json
+    secrets:
+      - source: registration_token
+        target: Agent__RegistrationToken
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.250.0/24
+
+secrets:
+  postgres_password:
+    file: ./deploy/secrets/postgres_password
+  connection_string:
+    file: ./deploy/secrets/connection_string
+  registration_token:
+    file: ./deploy/secrets/registration_token
+  setup_token:
+    file: ./deploy/secrets/setup_token
+  metrics_token:
+    file: ./deploy/secrets/metrics_token
+  artifact_key:
+    file: ./deploy/secrets/artifact_key
+
+volumes:
+  caddy-data:
+  caddy-config:

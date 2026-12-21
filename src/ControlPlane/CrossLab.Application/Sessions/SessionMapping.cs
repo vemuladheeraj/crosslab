@@ -29,7 +29,12 @@ internal static class SessionMapping
         s.TestRunId,
         s.TestName,
         s.Tags,
-        s.AvdName is { } avd ? new AndroidSessionInfo(avd, s.EmulatorInstanceId, s.AdbSerial, s.AppiumSessionId, s.AppiumState) : null);
+        s.AvdName is { } avd ? new AndroidSessionInfo(avd, s.EmulatorInstanceId, s.AdbSerial, s.AppiumSessionId, s.AppiumState) : null,
+        s.ProjectId,
+        s.OwnerUserId,
+        s.IsWarm,
+        s.CaptureNetwork,
+        s.NetworkProfile);
 
     public static void RecordState(this ISessionRepository sessions, BrowserSession session, DateTimeOffset now, string? detail = null) =>
         sessions.AddEvent(SessionEvent.Create(
@@ -40,6 +45,6 @@ internal static class SessionMapping
 
     public static GatewayTarget? GatewayTargetFor(BrowserSession session, ExecutionNode? node) =>
         node?.GatewayUrl is { } url && session.RuntimeSecret is { } secret
-            ? new GatewayTarget(new Uri(url), session.Id, secret)
+            ? new GatewayTarget(new Uri(url), session.Id, secret, node.GatewayPins)
             : null;
 }

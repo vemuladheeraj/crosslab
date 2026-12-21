@@ -1,6 +1,8 @@
+using CrossLab.Api.Access;
 using CrossLab.Application.Nodes;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Nodes;
+using CrossLab.Domain.Identity;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,42 +12,48 @@ internal static class NodeEndpoints
 {
     public static IEndpointRouteBuilder MapNodeEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup(ApiRoutes.Nodes).WithTags("Nodes");
+        var agent = app.MapGroup(ApiRoutes.Nodes).WithTags("Nodes").Allow(AccessKind.OwnSecret);
+        agent.MapPost("/register", RegisterNodeAsync).WithName("RegisterNode");
+        agent.MapPost("/{id:guid}/heartbeat", HeartbeatAsync).WithName("NodeHeartbeat");
+        agent.MapPost("/{id:guid}/secret", RotateSecretAsync).WithName("RotateNodeSecret");
 
-        group.MapGet("/", ListNodesAsync).WithName("ListNodes");
-        group.MapGet("/{id:guid}", GetNodeAsync).WithName("GetNode");
-        group.MapPost("/register", RegisterNodeAsync).WithName("RegisterNode");
-        group.MapPost("/{id:guid}/heartbeat", HeartbeatAsync).WithName("NodeHeartbeat");
-        group.MapPost("/{id:guid}/drain", DrainNodeAsync).WithName("DrainNode");
-        group.MapPost("/{id:guid}/undrain", UndrainNodeAsync).WithName("UndrainNode");
+        var view = app.MapGroup(ApiRoutes.Nodes).WithTags("Nodes").Require(Permissions.NodesView);
+        view.MapGet("/", async (NodeAdminService nodes, CancellationToken ct) => TypedResults.Ok(await nodes.ListAsync(ct))).WithName("ListNodes");
+        view.MapGet("/{id:guid}", GetNodeAsync).WithName("GetNode");
 
+        var manage = app.MapGroup(ApiRoutes.Nodes).WithTags("Nodes").Require(Permissions.NodesManage);
+        manage.MapPost("/pairing-codes", async (NodeAdminService nodes, CancellationToken ct) =>
+            TypedResults.Ok(await nodes.CreatePairingCodeAsync(ct))).WithName("CreatePairingCode");
+        manage.MapPatch("/{id:guid}", async (Guid id, UpdateNodeRequest request, NodeAdminService nodes, CancellationToken ct) =>
+            (await nodes.UpdateAsync(id, request, ct)).ToHttp()).WithName("UpdateNode");
+        manage.MapPost("/{id:guid}/drain", async (Guid id, NodeAdminService nodes, CancellationToken ct) =>
+            (await nodes.DrainAsync(id, ct)).ToHttp()).WithName("DrainNode");
+        manage.MapPost("/{id:guid}/undrain", async (Guid id, NodeAdminService nodes, CancellationToken ct) =>
+            (await nodes.UndrainAsync(id, ct)).ToHttp()).WithName("UndrainNode");
+        manage.MapPost("/{id:guid}/maintenance", async (Guid id, NodeAdminService nodes, CancellationToken ct) =>
+            (await nodes.StartMaintenanceAsync(id, ct)).ToHttp()).WithName("StartNodeMaintenance");
+        manage.MapPost("/{id:guid}/rotate", async (Guid id, NodeAdminService nodes, CancellationToken ct) =>
+            (await nodes.RotateAsync(id, ct)).ToHttp()).WithName("RequestNodeSecretRotation");
+        manage.MapPost("/{id:guid}/revoke", async (Guid id, NodeAdminService nodes, CancellationToken ct) =>
+            (await nodes.RevokeAsync(id, ct)).ToHttp()).WithName("RevokeNode");
         return app;
     }
 
-    private static async Task<Ok<IReadOnlyList<NodeDto>>> ListNodesAsync(NodeService nodes, CancellationToken ct) =>
-        TypedResults.Ok(await nodes.ListAsync(ct));
-
-    private static async Task<Results<Ok<NodeDto>, NotFound>> GetNodeAsync(Guid id, NodeService nodes, CancellationToken ct) =>
+    private static async Task<Results<Ok<NodeDto>, NotFound>> GetNodeAsync(Guid id, NodeAdminService nodes, CancellationToken ct) =>
         await nodes.GetAsync(id, ct) is { } node ? TypedResults.Ok(node) : TypedResults.NotFound();
 
-    private static async Task<Results<Ok<RegisterNodeResponse>, UnauthorizedHttpResult, ValidationProblem>> RegisterNodeAsync(
+    private static async Task<IResult> RegisterNodeAsync(
         [FromHeader(Name = CrossLabHeaders.RegistrationToken)] string? registrationToken,
         RegisterNodeRequest request,
         NodeService nodes,
+        HttpContext http,
         CancellationToken ct)
     {
-        if (!nodes.IsValidRegistrationToken(registrationToken))
-        {
-            return TypedResults.Unauthorized();
-        }
-
+        http.Response.Headers.CacheControl = "no-store";
         var errors = RegisterNodeRequestValidator.Validate(request);
-        if (errors.Count > 0)
-        {
-            return TypedResults.ValidationProblem(errors);
-        }
-
-        return TypedResults.Ok(await nodes.RegisterAsync(request, ct));
+        return errors.Count > 0 && !string.IsNullOrEmpty(registrationToken)
+            ? TypedResults.ValidationProblem(errors)
+            : (await nodes.RegisterAsync(request, registrationToken, ct)).ToHttp();
     }
 
     private static async Task<Results<Ok<NodeHeartbeatResponse>, UnauthorizedHttpResult, NotFound>> HeartbeatAsync(
@@ -64,16 +72,18 @@ internal static class NodeEndpoints
         };
     }
 
-    private static async Task<Results<Ok<NodeDto>, NotFound>> DrainNodeAsync(Guid id, NodeService nodes, CancellationToken ct) =>
-        await nodes.DrainAsync(id, ct) is { } node ? TypedResults.Ok(node) : TypedResults.NotFound();
-
-    private static async Task<Results<Ok<NodeDto>, NotFound>> UndrainNodeAsync(Guid id, NodeService nodes, CancellationToken ct) =>
-        await nodes.UndrainAsync(id, ct) is { } node ? TypedResults.Ok(node) : TypedResults.NotFound();
-
-    internal static string? ReadBearerToken(HttpContext http)
+    private static async Task<Results<Ok<RotateNodeSecretResponse>, UnauthorizedHttpResult, NotFound>> RotateSecretAsync(
+        Guid id, HttpContext http, NodeService nodes, CancellationToken ct)
     {
-        const string prefix = "Bearer ";
-        var header = http.Request.Headers.Authorization.ToString();
-        return header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? header[prefix.Length..].Trim() : null;
+        http.Response.Headers.CacheControl = "no-store";
+        var (outcome, response) = await nodes.RotateSecretAsync(id, ReadBearerToken(http), ct);
+        return outcome switch
+        {
+            HeartbeatOutcome.Accepted => TypedResults.Ok(response!),
+            HeartbeatOutcome.UnknownNode => TypedResults.NotFound(),
+            _ => TypedResults.Unauthorized(),
+        };
     }
+
+    internal static string? ReadBearerToken(HttpContext http) => AccessMiddleware.ReadBearer(http);
 }

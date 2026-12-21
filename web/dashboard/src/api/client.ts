@@ -2,6 +2,10 @@ import type {
   AndroidAppActionResultDto,
   AndroidAppInfoDto,
   AndroidAppInstallResultDto,
+  AndroidDeviceInfoDto,
+  AndroidDeviceSettingsRequest,
+  AndroidDeviceSettingsResultDto,
+  AndroidStreamConnectionDto,
   AndroidRecordingStatusDto,
   ArtifactDto,
   CompleteTestRunRequest,
@@ -19,8 +23,10 @@ import type {
   TestRunDto,
 } from './types'
 
+import { request, withOrganization } from './http'
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal, headers: { Accept: 'application/json' } })
+  const response = await request(path, { signal })
   // /health/ready returns 503 with a JSON body when unhealthy; still parse it.
   if (!response.ok && !path.startsWith('/health')) {
     throw new Error(`${response.status} ${response.statusText} from ${path}`)
@@ -35,10 +41,15 @@ export function describeProblem(status: number, body: unknown): string {
   return fields.join(' ') || problem?.detail || problem?.title || `Request failed (${status})`
 }
 
-async function postJson<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, {
-    method: 'POST',
-    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+async function postJson<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return sendJson<T>('POST', path, body, signal)
+}
+
+async function sendJson<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await request(path, {
+    method,
+    signal,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
   const data: unknown = await response.json().catch(() => null)
@@ -47,7 +58,7 @@ async function postJson<T>(path: string, body?: unknown): Promise<T> {
 }
 
 async function deleteJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } })
+  const response = await request(path, { method: 'DELETE' })
   const data: unknown = await response.json().catch(() => null)
   if (!response.ok) throw new Error(describeProblem(response.status, data))
   return data as T
@@ -56,7 +67,7 @@ async function deleteJson<T>(path: string): Promise<T> {
 async function postFile<T>(path: string, file: File): Promise<T> {
   const form = new FormData()
   form.append('file', file)
-  const response = await fetch(path, { method: 'POST', headers: { Accept: 'application/json' }, body: form })
+  const response = await request(path, { method: 'POST', body: form })
   const data: unknown = await response.json().catch(() => null)
   if (!response.ok) throw new Error(describeProblem(response.status, data))
   return data as T
@@ -118,6 +129,12 @@ export const api = {
     getJson<AndroidRecordingStatusDto>(`${sessionPath(id)}/android/recording`, signal),
   startAndroidRecording: (id: string, maxDurationSeconds?: number) =>
     postJson<AndroidRecordingStatusDto>(`${sessionPath(id)}/android/recording/start`, { maxDurationSeconds }),
+  androidStream: (id: string, pngOnly: boolean, signal?: AbortSignal) =>
+    postJson<AndroidStreamConnectionDto>(`${sessionPath(id)}/android/stream${pngOnly ? '?pngOnly=true' : ''}`, undefined, signal),
+  androidDevice: (id: string, signal?: AbortSignal) => getJson<AndroidDeviceInfoDto>(`${sessionPath(id)}/android/device`, signal),
+  changeAndroidDevice: (id: string, request: AndroidDeviceSettingsRequest) =>
+    sendJson<AndroidDeviceSettingsResultDto>('PUT', `${sessionPath(id)}/android/device`, request),
+  saveAndroidUi: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/android/ui`),
   stopAndroidRecording: (id: string) => postJson<ArtifactDto>(`${sessionPath(id)}/android/recording/stop`),
   runs: (signal?: AbortSignal) => getJson<TestRunDto[]>('/api/v1/runs', signal),
   run: (id: string, signal?: AbortSignal) => getJson<TestRunDetailDto>(runPath(id), signal),
@@ -125,5 +142,5 @@ export const api = {
   completeRun: (id: string, request?: CompleteTestRunRequest) =>
     postJson<TestRunDto>(`${runPath(id)}/complete`, request),
   artifactUrl: (sessionId: string, artifactId: string) =>
-    `${sessionPath(sessionId)}/artifacts/${encodeURIComponent(artifactId)}`,
+    withOrganization(`${sessionPath(sessionId)}/artifacts/${encodeURIComponent(artifactId)}`),
 }

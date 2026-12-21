@@ -146,6 +146,10 @@ public sealed partial class AppiumSessionTests
                 services.AddSingleton<IAppiumSessionService>(sessions);
                 services.AddSingleton<IAndroidAppService>(new AcceptingAppService());
                 services.AddSingleton<IAndroidEvidenceService>(new NoEvidence());
+                services.AddSingleton<IAndroidDeviceControl>(new AndroidDeviceControl(
+                    harness._emulators.Environment, harness._emulators.Adb, sessions, null!, Options.Create(options)));
+                services.AddSingleton(new AndroidStreamService(
+                    harness._emulators.Environment, harness._emulators.Adb, Options.Create(options), NullLogger<AndroidStreamService>.Instance));
                 services.AddSingleton(Options.Create(options));
             });
             harness._node.MapSessionGateway();

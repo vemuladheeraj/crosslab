@@ -164,7 +164,7 @@ public sealed partial class SessionSupervisor(IBrowserRuntime runtime, IBrowserP
             {
                 await probe.WaitUntilReadyAsync(endpoints, secret, cancellationToken).ConfigureAwait(false);
                 driverSessionId = assignment.Mode == "Manual"
-                    ? await probe.OpenBrowserAsync(endpoints, secret, assignment.Browser, cancellationToken).ConfigureAwait(false)
+                    ? await probe.OpenBrowserAsync(endpoints, secret, assignment, cancellationToken).ConfigureAwait(false)
                     : null;
             }
 

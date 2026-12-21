@@ -1,6 +1,7 @@
 using CrossLab.Application.Abstractions;
 using CrossLab.Infrastructure.Artifacts;
 using CrossLab.Infrastructure.Gateway;
+using CrossLab.Infrastructure.Identity;
 using CrossLab.Infrastructure.Persistence;
 using CrossLab.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -26,8 +27,20 @@ public static class DependencyInjection
 
         services.AddScoped<INodeRepository, NodeRepository>();
         services.AddScoped<ISessionRepository, SessionRepository>();
-        services.AddSingleton<IArtifactStore, LocalArtifactStore>();
-        services.AddHttpClient<INodeGateway, HttpNodeGateway>(http => http.Timeout = TimeSpan.FromSeconds(20));
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IOrganizationRepository, OrganizationRepository>();
+        services.AddScoped<IAuditRepository, AuditRepository>();
+        services.AddScoped<IReservationRepository, ReservationRepository>();
+        services.AddSingleton<IPasswordHasher, IdentityPasswordHasher>();
+        services.Configure<MailOptions>(configuration.GetSection(MailOptions.SectionName));
+        services.AddSingleton<SmtpMailSender>();
+        services.AddSingleton<IMailSender>(p => p.GetRequiredService<SmtpMailSender>());
+        services.AddHostedService(p => p.GetRequiredService<SmtpMailSender>());
+        services.AddSingleton<LocalArtifactStore>();
+        services.AddSingleton<IArtifactStore>(p => p.GetRequiredService<LocalArtifactStore>());
+        services.AddHostedService<ArtifactEncryptionWorker>();
+        services.AddSingleton<NodeConnections>();
+        services.AddSingleton<INodeGateway, HttpNodeGateway>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<CrossLabDbContext>("database", tags: [ReadinessTag]);

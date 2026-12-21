@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
+import { request } from '../api/http'
 import type { ArtifactDto } from '../api/types'
 import { formatBytes } from '../lib/format'
 import { artifactLabel } from '../lib/labels'
@@ -20,7 +21,7 @@ export function Recording({ sessionId, artifact, poster }: { sessionId: string; 
     if (!wanted) return
     const abort = new AbortController()
     let objectUrl: string | undefined
-    fetch(url, { signal: abort.signal })
+    request(url, { signal: abort.signal })
       .then((response) => {
         if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
         return response.blob()

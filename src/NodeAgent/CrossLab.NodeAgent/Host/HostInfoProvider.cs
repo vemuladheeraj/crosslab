@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using CrossLab.Contracts.Nodes;
 using CrossLab.NodeAgent.Android;
+using CrossLab.NodeAgent.Gateway;
 using CrossLab.NodeAgent.Runtime;
 using Microsoft.Extensions.Options;
 
@@ -12,7 +13,9 @@ public sealed class HostInfoProvider(
     IOptions<AgentOptions> options,
     IOptions<GatewayOptions> gateway,
     RuntimeCapabilities runtime,
-    AndroidCapabilities? android = null)
+    HostUsage usage,
+    AndroidCapabilities? android = null,
+    GatewayCertificate? certificate = null)
 {
     public static readonly string AgentVersion =
         typeof(HostInfoProvider).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
@@ -29,7 +32,8 @@ public sealed class HostInfoProvider(
         Environment.ProcessorCount,
         TotalMemoryMb(),
         Capabilities(),
-        GatewayUrl());
+        GatewayUrl(),
+        certificate?.Fingerprints);
 
     public NodeHeartbeatRequest BuildHeartbeat() => new(
         RuntimeInformation.OSDescription,
@@ -38,7 +42,11 @@ public sealed class HostInfoProvider(
         Environment.ProcessorCount,
         TotalMemoryMb(),
         Capabilities(),
-        GatewayUrl());
+        GatewayUrl(),
+        usage.CpuPercent(),
+        HostUsage.MemoryUsedMb(),
+        usage.DiskFreeMb(),
+        certificate?.Fingerprints);
 
     private static long TotalMemoryMb() => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024);
 

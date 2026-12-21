@@ -78,6 +78,29 @@ public sealed class AndroidOptions : IValidatableObject
     [Range(1024 * 1024, 250 * 1024 * 1024)]
     public int RecordingMaxBytes { get; set; } = 50 * 1024 * 1024;
 
+    /// <summary>Turns on app drawing in Automated Test Device images, which skip it by default, so the live view,
+    /// screenshots and recordings show apps. Costs some CPU per emulator.</summary>
+    public bool DrawAppsOnTestImages { get; set; } = true;
+
+    /// <summary>How many people may watch one Android session at the same time. Each viewer has its own encoder.</summary>
+    [Range(1, 10)]
+    public int StreamMaxViewersPerSession { get; set; } = 3;
+
+    /// <summary>The longest side of the live video in pixels. The screen is scaled down to fit.</summary>
+    [Range(320, 2560)]
+    public int StreamMaxSize { get; set; } = 1280;
+
+    [Range(250_000, 20_000_000)]
+    public int StreamBitRate { get; set; } = 4_000_000;
+
+    /// <summary>How long one live view connection lasts before the viewer must ask for a new ticket.</summary>
+    [Range(1, 120)]
+    public int StreamMaxMinutes { get; set; } = 15;
+
+    /// <summary>How often a viewer without video decoding gets a new picture.</summary>
+    [Range(250, 10_000)]
+    public int StreamPngIntervalMs { get; set; } = 700;
+
     /// <summary>How often the agent refreshes Android host capabilities in the background.</summary>
     [Range(15, 3600)]
     public int RefreshIntervalSeconds { get; set; } = 60;

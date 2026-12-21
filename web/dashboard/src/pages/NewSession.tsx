@@ -4,11 +4,13 @@ import type { CreateSessionResponse, EnvironmentDto, SessionMode, TestRunDto } f
 import { Empty, ErrorBox, PageHeader, Polled, buttonClass, fieldClass, secondaryButtonClass } from '../components/ui'
 import { androidEnvironment, listAndroidAvds } from '../lib/android'
 import { formatMemory } from '../lib/format'
+import { useAuth } from '../lib/auth'
 import { usePolling } from '../lib/usePolling'
 
 type OnCreated = (created: CreateSessionResponse) => void
 
 export function NewSession({ environmentId, onCreated }: { environmentId?: string; onCreated: OnCreated }) {
+  const { can } = useAuth()
   const environments = usePolling(api.environments, 5000)
   const runs = usePolling(api.runs, 10_000)
   const nodes = usePolling(api.nodes, 5000)
@@ -20,7 +22,9 @@ export function NewSession({ environmentId, onCreated }: { environmentId?: strin
       <Polled state={environments}>
         {(data) => {
           const available = [...data.filter((e) => e.available), ...(avds.length > 0 ? [androidEnvironment] : [])]
-          return available.length === 0 ? (
+          return !can('sessions:create') ? (
+            <Empty title="You cannot start sessions">Your role only lets you look at them. An administrator can change it.</Empty>
+          ) : available.length === 0 ? (
             <Empty title="No browser or emulator is available">
               Start a node agent with access to Docker, or one with the Android SDK and a CrossLab AVD, then try again.
             </Empty>

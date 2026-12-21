@@ -28,7 +28,7 @@ public sealed class ArtifactAndTimeoutTests
         Assert.NotNull(freshArtifact);
         await repo.SaveChangesAsync(CancellationToken.None);
 
-        var deleted = await service.ApplyRetentionAsync(CancellationToken.None);
+        var deleted = await service.ApplyRetentionAsync(null, null, CancellationToken.None);
 
         Assert.Equal(1, deleted);
         Assert.Null(store.OpenRead(sessionId, oldArtifact.Id));
@@ -62,7 +62,8 @@ public sealed class ArtifactAndTimeoutTests
         var store = new MemoryArtifactStore();
         var artifacts = new ArtifactService(sessions, store, Options.Create(new ArtifactOptions()), clock);
         var coordinator = new SessionCoordinator(
-            sessions, nodes, new FakeGateway(), artifacts, Options.Create(new SessionOptions()), clock);
+            sessions, nodes, new FakeReservationRepository(), new FakeOrganizationRepository(), new FakeGateway(), artifacts,
+            new WarmPool(sessions, Options.Create(new SessionOptions()), clock), Options.Create(new SessionOptions()), clock);
 
         clock.Advance(TimeSpan.FromMinutes(11));
         await coordinator.TickAsync(CancellationToken.None);
@@ -92,71 +93,23 @@ public sealed class ArtifactAndTimeoutTests
     {
         private readonly Dictionary<(Guid, Guid), byte[]> _items = [];
 
-        public Task WriteAsync(Guid sessionId, Guid artifactId, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+        public async Task<StoredArtifact?> WriteAsync(
+            Guid sessionId, Guid artifactId, Stream content, long maxBytes, CancellationToken cancellationToken)
         {
-            _items[(sessionId, artifactId)] = content.ToArray();
-            return Task.CompletedTask;
+            using var copy = new MemoryStream();
+            await content.CopyToAsync(copy, cancellationToken);
+            if (copy.Length == 0 || copy.Length > maxBytes)
+            {
+                return null;
+            }
+
+            _items[(sessionId, artifactId)] = copy.ToArray();
+            return new StoredArtifact(copy.Length, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(copy.ToArray())));
         }
 
         public Stream? OpenRead(Guid sessionId, Guid artifactId) =>
             _items.TryGetValue((sessionId, artifactId), out var bytes) ? new MemoryStream(bytes, false) : null;
 
         public void Delete(Guid sessionId, Guid artifactId) => _items.Remove((sessionId, artifactId));
-    }
-
-    private sealed class FakeGateway : INodeGateway
-    {
-        public Task<byte[]?> CaptureScreenshotAsync(GatewayTarget target, string webDriverSessionId, CancellationToken cancellationToken) =>
-            Task.FromResult<byte[]?>([0x89, 0x50, 0x4E, 0x47]);
-
-        public Task<byte[]?> GetBrowserLogAsync(GatewayTarget target, string webDriverSessionId, CancellationToken cancellationToken) =>
-            Task.FromResult<byte[]?>("[]"u8.ToArray());
-    }
-
-    private sealed class FakeSessionRepository : ISessionRepository
-    {
-        public List<BrowserSession> Sessions { get; } = [];
-        public List<SessionEvent> Events { get; } = [];
-        public List<SessionArtifact> Artifacts { get; } = [];
-        public List<TestRun> Runs { get; } = [];
-
-        public Task<BrowserSession?> FindAsync(Guid id, CancellationToken cancellationToken) =>
-            Task.FromResult(Sessions.FirstOrDefault(s => s.Id == id));
-
-        public Task<IReadOnlyList<BrowserSession>> ListAsync(int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.OrderByDescending(s => s.CreatedAt).Take(limit).ToList());
-
-        public Task<IReadOnlyList<BrowserSession>> ListFilteredAsync(
-            SessionState? state, string? browser, SessionEngine? engine, Guid? testRunId, int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Take(limit).ToList());
-
-        public Task<IReadOnlyList<BrowserSession>> ListOpenAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Where(s => !s.IsTerminal || s.Cleanup == CleanupState.Pending).ToList());
-
-        public void Add(BrowserSession session) => Sessions.Add(session);
-        public void AddEvent(SessionEvent sessionEvent) => Events.Add(sessionEvent);
-        public Task<IReadOnlyList<SessionEvent>> ListEventsAsync(Guid sessionId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<SessionEvent>>(Events.Where(e => e.SessionId == sessionId).ToList());
-        public void AddArtifact(SessionArtifact artifact) => Artifacts.Add(artifact);
-        public Task<IReadOnlyList<SessionArtifact>> ListArtifactsAsync(Guid sessionId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<SessionArtifact>>(Artifacts.Where(a => a.SessionId == sessionId).ToList());
-        public Task<SessionArtifact?> FindArtifactAsync(Guid sessionId, Guid artifactId, CancellationToken cancellationToken) =>
-            Task.FromResult(Artifacts.FirstOrDefault(a => a.SessionId == sessionId && a.Id == artifactId));
-        public Task<IReadOnlyList<SessionArtifact>> ListArtifactsOlderThanAsync(DateTimeOffset cutoff, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<SessionArtifact>>(Artifacts.Where(a => a.CreatedAt < cutoff).ToList());
-        public void RemoveArtifact(SessionArtifact artifact) => Artifacts.Remove(artifact);
-        public void AddTestRun(TestRun run) => Runs.Add(run);
-        public Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken) =>
-            Task.FromResult(Runs.FirstOrDefault(r => r.Id == id));
-        public Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<TestRun>>(Runs.Take(limit).ToList());
-        public Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Where(s => s.TestRunId == testRunId).ToList());
-        public Task<IReadOnlyList<BrowserSession>> ListSessionsForRunsAsync(IReadOnlyCollection<Guid> testRunIds, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<BrowserSession>>(Sessions.Where(s => s.TestRunId is { } r && testRunIds.Contains(r)).ToList());
-        public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public void Reset()
-        {
-        }
     }
 }

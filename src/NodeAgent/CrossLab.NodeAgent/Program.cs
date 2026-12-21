@@ -6,6 +6,8 @@ using CrossLab.NodeAgent.Host;
 using CrossLab.NodeAgent.Runtime;
 using CrossLab.NodeAgent.Sessions;
 using CrossLab.NodeAgent.State;
+using System.Security.Authentication;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 
@@ -14,6 +16,14 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args,
     ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null,
 });
+
+// Secrets can be files (Docker secrets): each file in this folder is a setting named after the file,
+// e.g. Agent__RegistrationToken.
+var secrets = builder.Configuration["SecretsDirectory"] ?? Path.Combine(Path.DirectorySeparatorChar + "run", "secrets");
+if (Directory.Exists(secrets))
+{
+    builder.Configuration.AddKeyPerFile(secrets, optional: true);
+}
 
 // Lets the agent run as a Windows Service (no-op when started from a console or on Linux).
 builder.Services.AddWindowsService(o => o.ServiceName = "CrossLab Node Agent");
@@ -41,9 +51,23 @@ builder.Services.AddOptions<AndroidOptions>()
 builder.WebHost.UseUrls(
     builder.Configuration[$"{GatewayOptions.SectionName}:{nameof(GatewayOptions.ListenUrl)}"] ?? new GatewayOptions().ListenUrl);
 
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    // HTTP/2 would turn WebSocket upgrades into CONNECT requests, which these routes do not take.
+    kestrel.ConfigureEndpointDefaults(endpoint => endpoint.Protocols = HttpProtocols.Http1);
+    kestrel.ConfigureHttpsDefaults(https =>
+    {
+        https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        var certificate = kestrel.ApplicationServices.GetRequiredService<GatewayCertificate>();
+        https.ServerCertificateSelector = (_, _) => certificate.Current;
+    });
+});
+
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<GatewayCertificate>();
 builder.Services.AddSingleton<AgentStateStore>();
 builder.Services.AddSingleton<AgentIdentity>();
+builder.Services.AddSingleton<HostUsage>();
 builder.Services.AddSingleton<HostInfoProvider>();
 builder.Services.AddSingleton<IDockerCli, DockerCli>();
 builder.Services.AddSingleton<IBrowserRuntime, DockerBrowserRuntime>();
@@ -66,6 +90,8 @@ builder.Services.AddHttpClient("appium-evidence", http => http.Timeout = TimeSpa
 builder.Services.AddSingleton<IAndroidAppService, AndroidAppService>();
 builder.Services.AddSingleton<IAndroidEvidenceService, AndroidEvidenceService>();
 builder.Services.AddSingleton<AndroidCapabilities>();
+builder.Services.AddSingleton<IAndroidDeviceControl, AndroidDeviceControl>();
+builder.Services.AddSingleton<AndroidStreamService>();
 builder.Services.AddSingleton<IAvdProfileService, AvdProfileService>();
 builder.Services.AddSingleton<IEmulatorProcessLauncher, EmulatorProcessLauncher>();
 builder.Services.AddSingleton<IEmulatorProcessStore, EmulatorProcessStore>();

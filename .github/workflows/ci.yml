@@ -96,10 +96,26 @@ jobs:
           jq -r '.Sessions.Environments[].Image' src/ControlPlane/CrossLab.Api/appsettings.json | sort -u | xargs -n1 docker pull --quiet
           VIDEO_IMAGE=$(jq -r '.Agent.Runtime.VideoImage // empty' src/NodeAgent/CrossLab.NodeAgent/appsettings.json)
           if [ -n "$VIDEO_IMAGE" ]; then docker pull --quiet "$VIDEO_IMAGE"; fi
-      - run: docker compose up -d --build
+      - name: Start the stack with a one-time setup token
+        run: |
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          echo "CROSSLAB_SETUP_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CROSSLAB_SETUP_TOKEN=$token" > .env
+          docker compose up -d --build
+      - name: Create the first account and an API key for the tests
+        run: |
+          timeout 120 bash -c 'until curl -fs http://localhost:5080/health/ready >/dev/null; do sleep 2; done'
+          password=$(openssl rand -hex 24)
+          access=$(curl -fsS -H 'Content-Type: application/json' "http://localhost:5080/api/v1/auth/register?tokens=true" \
+            -d "{\"email\":\"ci@crosslab.test\",\"password\":\"$password\",\"displayName\":\"CI\",\"setupToken\":\"$CROSSLAB_SETUP_TOKEN\"}" | jq -r .accessToken)
+          key=$(curl -fsS -H "Authorization: Bearer $access" -H 'Content-Type: application/json' http://localhost:5080/api/v1/api-keys \
+            -d '{"name":"ci","scopes":["sessions:view","sessions:create","sessions:control","nodes:view","runs:view","runs:write"],"expiresInDays":1}' | jq -r .key)
+          echo "::add-mask::$key"
+          echo "CROSSLAB_E2E_API_KEY=$key" >> "$GITHUB_ENV"
       - name: Wait for a node that can run browsers
         run: |
-          timeout 180 bash -c 'until curl -fs http://localhost:5080/api/v1/environments | jq -e "all(.available)" >/dev/null; do sleep 2; done'
+          timeout 180 bash -c 'until curl -fs -H "Authorization: Bearer $CROSSLAB_E2E_API_KEY" http://localhost:5080/api/v1/environments | jq -e "all(.available)" >/dev/null; do sleep 2; done'
       - name: Run Selenium, viewer, expiry and cleanup tests
         env:
           CROSSLAB_E2E_URL: http://localhost:5080/

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CrossLab.Api.Access;
 using CrossLab.Infrastructure;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -14,14 +15,14 @@ internal static class HealthEndpoints
         {
             Predicate = _ => false,
             ResponseWriter = WriteJsonAsync,
-        });
+        }).Allow(AccessKind.Public);
 
         // Readiness: dependencies (database) are reachable.
         app.MapHealthChecks("/health/ready", new HealthCheckOptions
         {
             Predicate = check => check.Tags.Contains(DependencyInjection.ReadinessTag),
             ResponseWriter = WriteJsonAsync,
-        });
+        }).Allow(AccessKind.Public);
 
         return app;
     }

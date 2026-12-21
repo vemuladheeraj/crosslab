@@ -101,11 +101,11 @@ public sealed class SessionSyncWorkerTests
             Task.CompletedTask;
 
         public Task<string> OpenBrowserAsync(
-            RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken) =>
+            RuntimeEndpoints endpoints, string runtimeSecret, SessionAssignment assignment, CancellationToken cancellationToken) =>
             Task.FromResult("wd");
     }
 
-    private sealed class RecordingRuntime : IBrowserRuntime
+    internal sealed class RecordingRuntime : IBrowserRuntime
     {
         private readonly List<Guid> _running = [];
 

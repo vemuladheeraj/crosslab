@@ -1,15 +1,20 @@
+import { admin } from '../api/auth'
 import { api } from '../api/client'
+import type { OverviewDto } from '../api/types'
 import { NodeList } from '../components/NodeList'
 import { OutcomeStrip, STRIP_LIMIT } from '../components/OutcomeStrip'
 import { SessionsTable } from '../components/SessionsTable'
 import { Empty, PageHeader, Polled, Section, buttonClass } from '../components/ui'
+import { useAuth } from '../lib/auth'
 import { countSessions } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export function Overview() {
+  const { can } = useAuth()
   const nodes = usePolling(api.nodes, 5000)
+  const figures = usePolling(admin.overview, 10_000)
   const sessions = usePolling(api.sessions, 3000)
   const counts = countSessions(sessions.data ?? [])
   const online = nodes.data?.filter((n) => n.status === 'Online').length ?? 0
@@ -19,9 +24,11 @@ export function Overview() {
       <PageHeader
         title="Overview"
         actions={
-          <a className={buttonClass} href="#/new">
-            New session
-          </a>
+          can('sessions:create') && (
+            <a className={buttonClass} href="#/new">
+              New session
+            </a>
+          )
         }
       >
         {sessions.data && nodes.data && (
@@ -31,6 +38,8 @@ export function Overview() {
           </p>
         )}
       </PageHeader>
+
+      {figures.data && <Figures data={figures.data} />}
 
       <Polled state={sessions}>
         {(data) =>
@@ -60,9 +69,34 @@ export function Overview() {
           </Section>
         )}
         <Section title="Nodes">
-          <Polled state={nodes}>{(data) => <NodeList nodes={data} sessions={sessions.data ?? []} />}</Polled>
+          <Polled state={nodes}>{(data) => <NodeList nodes={data.filter((n) => n.status !== 'Revoked')} sessions={sessions.data ?? []} />}</Polled>
         </Section>
       </div>
     </>
+  )
+}
+
+/** Plain numbers in one row; each is a count the operator can act on. */
+function Figures({ data }: { data: OverviewDto }) {
+  const failureRate = data.finishedLast24Hours === 0 ? null : Math.round((data.failedLast24Hours / data.finishedLast24Hours) * 100)
+  const items: [string, string, string?][] = [
+    ['Running', `${data.runningSessions}`, data.startingSessions > 0 ? `${data.startingSessions} starting` : undefined],
+    ['Queued', `${data.queuedSessions}`],
+    ['Failed, 24 h', `${data.failedLast24Hours}`, failureRate === null ? undefined : `${failureRate}% of ${data.finishedLast24Hours}`],
+    ['Median start', data.medianStartupSeconds === null ? '–' : `${data.medianStartupSeconds} s`],
+    ['Nodes online', `${data.onlineNodes} of ${data.totalNodes}`, `${Math.round(data.reservedCpu)} of ${data.totalCpu} CPUs reserved`],
+    ['Android free', `${data.devicesAvailable} of ${data.devicesTotal}`],
+    ['Runs open', `${data.runningTestRuns}`],
+  ]
+  return (
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-y border-line py-4 sm:grid-cols-4 xl:grid-cols-7">
+      {items.map(([label, value, note]) => (
+        <div key={label}>
+          <dt className="text-ink-soft">{label}</dt>
+          <dd className="text-lg font-semibold tabular-nums">{value}</dd>
+          {note && <dd className="text-[0.8125rem] text-ink-soft">{note}</dd>}
+        </div>
+      ))}
+    </dl>
   )
 }

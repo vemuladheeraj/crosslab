@@ -5,9 +5,11 @@ import { StatusBadge } from '../components/StatusBadge'
 import { Empty, ErrorBox, PageHeader, Polled, buttonClass, fieldClass, secondaryButtonClass } from '../components/ui'
 import { formatRelative } from '../lib/format'
 import { formatDuration } from '../lib/sessions'
+import { useAuth } from '../lib/auth'
 import { usePolling } from '../lib/usePolling'
 
 export function Runs() {
+  const { can } = useAuth()
   const runs = usePolling(api.runs, 4000)
   const [creating, setCreating] = useState(false)
 
@@ -16,7 +18,7 @@ export function Runs() {
       <PageHeader
         title="Runs"
         actions={
-          !creating && (
+          !creating && can('runs:write') && (
             <button type="button" className={buttonClass} onClick={() => setCreating(true)}>
               New run
             </button>

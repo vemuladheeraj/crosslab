@@ -29,7 +29,13 @@ public sealed class ControlPlaneClient(HttpClient http)
         using var response = await http.SendAsync(message, ct).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
-            throw new InvalidOperationException("The control plane rejected the registration token. Check Agent:RegistrationToken.");
+            throw new InvalidOperationException(
+                "The control plane rejected Agent:RegistrationToken. A pairing code works once and only for a short time: create a new one in the dashboard.");
+        }
+
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            throw new InvalidOperationException("This node was revoked. Pair it again with a new code from the dashboard.");
         }
 
         response.EnsureSuccessStatusCode();
@@ -54,6 +60,17 @@ public sealed class ControlPlaneClient(HttpClient http)
 
         response.EnsureSuccessStatusCode();
         return (HeartbeatStatus.Accepted, await response.Content.ReadFromJsonAsync<NodeHeartbeatResponse>(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Fetches a new secret. The old one keeps working until the new one is used for the first time.</summary>
+    public async Task<string> RotateSecretAsync(Guid nodeId, string nodeSecret, CancellationToken ct)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, ApiRoutes.NodeSecret(nodeId));
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", nodeSecret);
+        using var response = await http.SendAsync(message, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<RotateNodeSecretResponse>(ct).ConfigureAwait(false))?.NodeSecret
+            ?? throw new InvalidOperationException("Empty rotation response from control plane.");
     }
 
     public async Task<NodeSyncResponse> SyncSessionsAsync(Guid nodeId, string nodeSecret, NodeSyncRequest request, CancellationToken ct)

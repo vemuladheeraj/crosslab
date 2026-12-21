@@ -375,7 +375,7 @@ public class NodeAgentRuntimeTests
         }
 
         public Task<string> OpenBrowserAsync(
-            RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken) =>
+            RuntimeEndpoints endpoints, string runtimeSecret, SessionAssignment assignment, CancellationToken cancellationToken) =>
             Task.FromResult("driver-1");
     }
 }

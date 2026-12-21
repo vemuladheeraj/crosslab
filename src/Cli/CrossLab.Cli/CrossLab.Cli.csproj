@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>crosslab</AssemblyName>
+    <RootNamespace>CrossLab.Cli</RootNamespace>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>crosslab</ToolCommandName>
+    <PackageId>CrossLab.Cli</PackageId>
+    <Description>Command line for CrossLab: sessions, artifacts, runs, nodes and API keys.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\ControlPlane\CrossLab.Contracts\CrossLab.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Protects the stored credential with the Windows account (DPAPI). Already used by the node agent. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CrossLab.Api.IntegrationTests" />
+    <InternalsVisibleTo Include="CrossLab.UnitTests" />
+  </ItemGroup>
+</Project>

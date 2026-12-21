@@ -1,7 +1,9 @@
+using CrossLab.Infrastructure.Gateway;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CrossLab.Api.Access;
 using CrossLab.Application.Abstractions;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts;
@@ -20,7 +22,7 @@ internal static class WebDriverGateway
 
     public static IEndpointRouteBuilder MapWebDriverGateway(this IEndpointRouteBuilder app)
     {
-        app.Map($"{ApiRoutes.WebDriver}/{{**path}}", HandleAsync).ExcludeFromDescription();
+        app.Map($"{ApiRoutes.WebDriver}/{{**path}}", HandleAsync).ExcludeFromDescription().Allow(AccessKind.OwnSecret);
         return app;
     }
 
@@ -29,7 +31,7 @@ internal static class WebDriverGateway
         string? path,
         SessionService sessions,
         GatewayForwarder forwarder,
-        IHttpClientFactory clients)
+        NodeConnections nodes)
     {
         var ct = context.RequestAborted;
         var session = TryReadCredentials(context, out var id, out var token)
@@ -106,7 +108,7 @@ internal static class WebDriverGateway
         var relative = string.Join('/', segments.Select(Uri.EscapeDataString));
         if (segments is ["session"] && HttpMethods.IsPost(context.Request.Method))
         {
-            await CreateDriverSessionAsync(context, session, target, sessions, clients);
+            await CreateDriverSessionAsync(context, session, target, sessions, nodes);
             return;
         }
 
@@ -253,7 +255,7 @@ internal static class WebDriverGateway
     }
 
     private static async Task CreateDriverSessionAsync(
-        HttpContext context, BrowserSession session, GatewayTarget target, SessionService sessions, IHttpClientFactory clients)
+        HttpContext context, BrowserSession session, GatewayTarget target, SessionService sessions, NodeConnections nodes)
     {
         var ct = context.RequestAborted;
         if (session.WebDriverSessionId is not null)
@@ -263,7 +265,7 @@ internal static class WebDriverGateway
         }
 
         if (context.Request.ContentLength > MaxNewSessionBytes
-            || await ReadNewSessionAsync(context, session.Browser) is not { } body)
+            || await ReadNewSessionAsync(context, session) is not { } body)
         {
             await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid argument", "The new session request is not valid JSON.");
             return;
@@ -276,7 +278,7 @@ internal static class WebDriverGateway
         };
         request.Headers.Add(GatewayRoutes.SessionKeyHeader, target.RuntimeSecret);
 
-        using var client = clients.CreateClient(nameof(WebDriverGateway));
+        using var client = nodes.CreateClient(target, TimeSpan.FromMinutes(2));
         using var response = await client.SendAsync(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
 
@@ -284,9 +286,20 @@ internal static class WebDriverGateway
             && value["sessionId"]?.GetValue<string>() is { Length: > 0 and <= 128 } driverSessionId)
         {
             await sessions.AttachWebDriverSessionAsync(session.Id, driverSessionId, ct);
+            if (NetworkProfiles.Find(session.NetworkProfile) is { } profile
+                && (await sessions.SetNetworkProfileAsync(session.Id, profile, ct)).Error is not null)
+            {
+                // The test asked for a slow or missing connection; running it on a fast one would be a false result.
+                await sessions.StopAsync(session.Id, ct);
+                await WriteErrorAsync(
+                    context, StatusCodes.Status500InternalServerError, "session not created",
+                    $"The browser did not accept the network profile '{profile.Name}'.");
+                return;
+            }
+
             if (value["capabilities"] is JsonObject capabilities)
             {
-                // These are internal container addresses that clients cannot and should not reach.
+                // These are internal container addresses that nodes cannot and should not reach.
                 capabilities.Remove("se:cdp");
                 capabilities.Remove("se:vnc");
                 capabilities.Remove("se:vncLocalAddress");
@@ -300,8 +313,8 @@ internal static class WebDriverGateway
         await context.Response.WriteAsync(text, ct);
     }
 
-    /// <summary>Reads the request and, for Chrome, turns on console logging so it can be kept as evidence.</summary>
-    private static async Task<string?> ReadNewSessionAsync(HttpContext context, string browser)
+    /// <summary>Reads the request and turns on the driver logs that CrossLab keeps as evidence.</summary>
+    private static async Task<string?> ReadNewSessionAsync(HttpContext context, BrowserSession session)
     {
         using var reader = new StreamReader(context.Request.Body, Encoding.UTF8);
         var text = await reader.ReadToEndAsync(context.RequestAborted);
@@ -310,10 +323,31 @@ internal static class WebDriverGateway
             return null;
         }
 
-        if (browser == "chrome"
-            && root["capabilities"] is JsonObject capabilities
-            && capabilities["alwaysMatch"] is null or JsonObject
-            && !(capabilities["firstMatch"] as JsonArray ?? []).Any(m => m is JsonObject o && o.ContainsKey("goog:loggingPrefs")))
+        AddLoggingPreferences(root, session.Browser, session.CaptureNetwork);
+        return root.ToJsonString();
+    }
+
+    /// <summary>
+    /// The client's own choice of log levels wins, except that requested network evidence needs the
+    /// performance log. Only the last matching preference set is sent, so nodes keep using their own.
+    /// </summary>
+    internal static void AddLoggingPreferences(JsonObject root, string browser, bool captureNetwork)
+    {
+        // Edge console logs were never collected by default; keep it that way unless network capture is on.
+        var name = browser switch
+        {
+            "chrome" => "goog:loggingPrefs",
+            "edge" when captureNetwork => "ms:loggingPrefs",
+            _ => null,
+        };
+        if (name is null || root["capabilities"] is not JsonObject capabilities || capabilities["alwaysMatch"] is not (null or JsonObject))
+        {
+            return;
+        }
+
+        // A capability may appear in alwaysMatch or firstMatch, but not in both.
+        var own = (capabilities["firstMatch"] as JsonArray ?? []).OfType<JsonObject>().Where(m => m.ContainsKey(name)).ToList();
+        if (own.Count == 0)
         {
             if (capabilities["alwaysMatch"] is not JsonObject always)
             {
@@ -321,13 +355,21 @@ internal static class WebDriverGateway
                 capabilities["alwaysMatch"] = always;
             }
 
-            if (!always.ContainsKey("goog:loggingPrefs"))
+            if (always[name] is not JsonObject)
             {
-                always["goog:loggingPrefs"] = new JsonObject { ["browser"] = "ALL" };
+                always[name] = new JsonObject { ["browser"] = "ALL" };
             }
+
+            own.Add(always);
         }
 
-        return root.ToJsonString();
+        if (captureNetwork)
+        {
+            foreach (var preferences in own.Select(m => m[name]).OfType<JsonObject>())
+            {
+                preferences["performance"] = "ALL";
+            }
+        }
     }
 
     private static JsonObject? TryParse(string text)

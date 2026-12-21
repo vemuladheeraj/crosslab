@@ -13,5 +13,9 @@ public static class GatewayRoutes
 
     public static string Appium(Guid sessionId, string path) => $"sessions/{sessionId}/appium/{path}";
 
+    /// <summary>The live view WebSocket. <paramref name="mode"/> is <c>control</c> or <c>view</c>.</summary>
+    public static string AndroidStream(Guid sessionId, string mode, bool pngOnly) =>
+        $"sessions/{sessionId}/android/stream?mode={mode}&video={(pngOnly ? "png" : "h264")}";
+
     public static string Android(Guid sessionId, string action) => $"sessions/{sessionId}/android/{action}";
 }

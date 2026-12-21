@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using CrossLab.Api.Access;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Sessions;
@@ -15,7 +16,7 @@ internal static class PlaywrightGateway
 {
     public static IEndpointRouteBuilder MapPlaywrightGateway(this IEndpointRouteBuilder app)
     {
-        app.MapGet($"{ApiRoutes.Playwright}/{{id:guid}}", HandleAsync).ExcludeFromDescription();
+        app.MapGet($"{ApiRoutes.Playwright}/{{id:guid}}", HandleAsync).ExcludeFromDescription().Allow(AccessKind.OwnSecret);
         return app;
     }
 

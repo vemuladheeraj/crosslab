@@ -6,9 +6,11 @@ import { SessionsTable } from '../components/SessionsTable'
 import { StatusBadge } from '../components/StatusBadge'
 import { Empty, ErrorBox, Facts, PageHeader, Polled, Section, buttonClass } from '../components/ui'
 import { formatDuration } from '../lib/sessions'
+import { useAuth } from '../lib/auth'
 import { usePolling } from '../lib/usePolling'
 
 export function RunDetail({ id }: { id: string }) {
+  const { can } = useAuth()
   const detail = usePolling(useCallback((signal: AbortSignal) => api.run(id, signal), [id]), 2500)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -31,7 +33,7 @@ export function RunDetail({ id }: { id: string }) {
             back={{ href: '#/runs', label: 'All runs' }}
             status={<StatusBadge status={run.status} />}
             actions={
-              run.status === 'Running' && (
+              run.status === 'Running' && can('runs:write') && (
                 <button type="button" className={buttonClass} disabled={busy} onClick={complete}>
                   {busy ? 'Completing…' : 'Complete run'}
                 </button>

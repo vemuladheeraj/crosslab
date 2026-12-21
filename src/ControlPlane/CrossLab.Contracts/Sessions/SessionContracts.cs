@@ -29,7 +29,10 @@ public sealed record CreateSessionRequest(
     Guid? TestRunId = null,
     string? TestName = null,
     IReadOnlyList<string>? Tags = null,
-    string? AvdName = null);
+    string? AvdName = null,
+    Guid? ProjectId = null,
+    bool CaptureNetwork = false,
+    string? NetworkProfile = null);
 
 /// <summary>
 /// The emulator behind an Android session. The serial identifies it on its node only; clients are not
@@ -74,7 +77,16 @@ public sealed record SessionDto(
     Guid? TestRunId = null,
     string? TestName = null,
     IReadOnlyList<string>? Tags = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AndroidSessionInfo? Android = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AndroidSessionInfo? Android = null,
+    Guid? ProjectId = null,
+    Guid? OwnerUserId = null,
+    bool IsWarm = false,
+    bool CaptureNetwork = false,
+    string? NetworkProfile = null,
+    bool CanControl = false);
+
+/// <param name="Profile">A name from <see cref="NetworkProfiles"/>, or null for the real connection.</param>
+public sealed record SetNetworkProfileRequest(string? Profile);
 
 /// <summary>How to watch a running session. The ticket expires after a few minutes.</summary>
 public sealed record SessionConnectionDto(string ViewerPath, string ViewerPassword, DateTimeOffset ExpiresAt);
@@ -95,14 +107,16 @@ public sealed record SessionQuery(
     string? Browser = null,
     string? Engine = null,
     Guid? TestRunId = null,
-    int Limit = 200);
+    int Limit = 200,
+    Guid? ProjectId = null);
 
 public sealed record CreateTestRunRequest(
     string Name,
     string? Branch = null,
     string? CommitSha = null,
     string? ExternalId = null,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    Guid? ProjectId = null);
 
 public sealed record CompleteTestRunRequest(
     string? Status = null,
@@ -122,7 +136,16 @@ public sealed record TestRunDto(
     int TotalSessions,
     int CompletedSessions,
     int FailedSessions,
-    int ActiveSessions);
+    int ActiveSessions,
+    Guid? ProjectId = null);
+
+/// <summary>Evidence together with the session it came from, for browsing across sessions.</summary>
+public sealed record ArtifactListItemDto(
+    ArtifactDto Artifact,
+    Guid SessionId,
+    string EnvironmentId,
+    string? TestName,
+    Guid? ProjectId);
 
 public sealed record TestRunDetailDto(
     TestRunDto Run,

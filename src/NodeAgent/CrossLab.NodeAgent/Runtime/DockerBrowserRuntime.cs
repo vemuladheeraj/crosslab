@@ -201,6 +201,8 @@ public sealed partial class DockerBrowserRuntime(
             // The control plane owns expiry; the server must not end an idle manual session first.
             ["SE_NODE_SESSION_TIMEOUT"] = lifetimeSeconds.ToString(CultureInfo.InvariantCulture),
             ["SE_SESSION_REQUEST_TIMEOUT"] = "30",
+            // Only makes the feature available; a test turns it on with "se:downloadsEnabled".
+            ["SE_NODE_ENABLE_MANAGED_DOWNLOADS"] = "true",
             ["SE_SCREEN_WIDTH"] = "1366",
             ["SE_SCREEN_HEIGHT"] = "768",
         };

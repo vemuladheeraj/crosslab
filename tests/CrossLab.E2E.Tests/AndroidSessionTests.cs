@@ -33,7 +33,7 @@ public sealed class AndroidSessionTests : IDisposable
     private readonly HttpClient _api;
     private readonly List<Guid> _created = [];
 
-    public AndroidSessionTests() => _api = new HttpClient { BaseAddress = _baseUrl };
+    public AndroidSessionTests() => _api = E2EApi.CreateClient(_baseUrl);
 
     [LiveAndroidFact]
     public async Task Android_session_discovers_node_boots_reports_artifacts_and_cleans_up()

@@ -44,6 +44,14 @@ public enum ArtifactKind
     Video,
     PlaywrightTrace,
     Logcat,
+
+    /// <summary>Redacted request and response metadata, never bodies.</summary>
+    NetworkLog,
+
+    UiHierarchy,
+
+    /// <summary>A file the tested page downloaded.</summary>
+    Download,
 }
 
 public enum TestRunStatus
@@ -69,6 +77,12 @@ public sealed class TestRun
     }
 
     public Guid Id { get; private set; }
+
+    public Guid OrganizationId { get; private set; } = Identity.Organization.DefaultId;
+
+    public Guid ProjectId { get; private set; } = Identity.Project.DefaultId;
+
+    public Guid? OwnerUserId { get; private set; }
 
     public string Name { get; private set; }
 
@@ -111,6 +125,14 @@ public sealed class TestRun
             Status = TestRunStatus.Running,
             StartedAt = now,
         };
+    }
+
+    public TestRun OwnedBy(Guid organizationId, Guid projectId, Guid? ownerUserId)
+    {
+        OrganizationId = organizationId;
+        ProjectId = projectId;
+        OwnerUserId = ownerUserId;
+        return this;
     }
 
     public bool Complete(TestRunStatus status, string? summary, DateTimeOffset now)

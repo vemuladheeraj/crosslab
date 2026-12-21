@@ -12,7 +12,7 @@ Errors use RFC 7807 problem details. There is no user authentication yet; see [S
 | POST | `/api/v1/nodes/{id}/drain`, `/api/v1/nodes/{id}/undrain` | Pause or resume scheduling on a node |
 | GET | `/api/v1/environments` | Browser catalogue with availability (`Selenium` and `Playwright`) |
 | GET | `/api/v1/sessions` | Latest sessions, newest first; optional `?state=`, `?browser=`, `?engine=`, `?testRunId=`, `?limit=` |
-| POST | `/api/v1/sessions` | `201` with the session, `accessToken`, `webDriverUrl` (Selenium) and `playwrightUrl` (Playwright). Android sessions have neither |
+| POST | `/api/v1/sessions` | `201` with the session, `accessToken`, `webDriverUrl` (Selenium) and `playwrightUrl` (Playwright). Android sessions have a `webDriverUrl` for Appium when a node offers Appium |
 | GET | `/api/v1/sessions/{id}` | One session, or `404` |
 | POST | `/api/v1/sessions/{id}/stop` | The session. Safe to repeat |
 | GET | `/api/v1/sessions/{id}/events` | Lifecycle history |

@@ -1,4 +1,5 @@
 using CrossLab.Application.Abstractions;
+using CrossLab.Application.Identity;
 using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Sessions;
 
@@ -7,7 +8,8 @@ namespace CrossLab.Application.Sessions;
 public sealed record CreateTestRunResult(TestRunDto? Run, Dictionary<string, string[]>? Errors);
 
 /// <summary>Groups browser sessions into historical test runs for CI and QA reporting.</summary>
-public sealed class TestRunService(ISessionRepository sessions, INodeRepository nodes, TimeProvider clock)
+public sealed class TestRunService(
+    ISessionRepository sessions, INodeRepository nodes, ProjectService projects, AccessContext access, TimeProvider clock)
 {
     public async Task<CreateTestRunResult> CreateAsync(CreateTestRunRequest? request, CancellationToken cancellationToken)
     {
@@ -24,7 +26,15 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
             return new CreateTestRunResult(null, errors);
         }
 
-        var run = TestRun.Create(request.Name, request.Branch, request.CommitSha, request.ExternalId, request.Tags, clock.GetUtcNow());
+        var project = await projects.ResolveAsync(request.ProjectId, cancellationToken).ConfigureAwait(false);
+        if (project.Error is { } error)
+        {
+            errors[error.Field!] = [error.Message];
+            return new CreateTestRunResult(null, errors);
+        }
+
+        var run = TestRun.Create(request.Name, request.Branch, request.CommitSha, request.ExternalId, request.Tags, clock.GetUtcNow())
+            .OwnedBy(access.RequiredOrganizationId, project.Value!.Id, access.UserId);
         sessions.AddTestRun(run);
         await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new CreateTestRunResult(ToDto(run, []), null);
@@ -60,7 +70,7 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
 
         var runSessions = await sessions.ListSessionsForRunAsync(id, cancellationToken).ConfigureAwait(false);
         var names = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(n => n.Id, n => n.Name);
-        var sessionDtos = runSessions.Select(s => s.ToDto(s.NodeId is { } nodeId ? names.GetValueOrDefault(nodeId) : null)).ToList();
+        var sessionDtos = runSessions.Select(s => s.ToDto(s.NodeId is { } nodeId ? names.GetValueOrDefault(nodeId, "shared node") : null)).ToList();
         return new TestRunDetailDto(ToDto(run, runSessions), sessionDtos);
     }
 
@@ -118,6 +128,7 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
             runSessions.Count,
             completed,
             failed,
-            active);
+            active,
+            run.ProjectId);
     }
 }

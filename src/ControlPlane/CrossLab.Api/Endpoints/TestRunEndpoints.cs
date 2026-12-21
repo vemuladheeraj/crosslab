@@ -1,6 +1,8 @@
+using CrossLab.Api.Access;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Sessions;
+using CrossLab.Domain.Identity;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace CrossLab.Api.Endpoints;
@@ -10,10 +12,10 @@ internal static class TestRunEndpoints
     public static IEndpointRouteBuilder MapTestRunEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup(ApiRoutes.Runs).WithTags("Test Runs");
-        group.MapGet("/", ListAsync).WithName("ListTestRuns");
-        group.MapPost("/", CreateAsync).WithName("CreateTestRun");
-        group.MapGet("/{id:guid}", GetAsync).WithName("GetTestRun");
-        group.MapPost("/{id:guid}/complete", CompleteAsync).WithName("CompleteTestRun");
+        group.MapGet("/", ListAsync).WithName("ListTestRuns").Require(Permissions.RunsView);
+        group.MapPost("/", CreateAsync).WithName("CreateTestRun").Require(Permissions.RunsWrite);
+        group.MapGet("/{id:guid}", GetAsync).WithName("GetTestRun").Require(Permissions.RunsView);
+        group.MapPost("/{id:guid}/complete", CompleteAsync).WithName("CompleteTestRun").Require(Permissions.RunsWrite);
         return app;
     }
 

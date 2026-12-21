@@ -1,3 +1,4 @@
+using CrossLab.Application.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -11,6 +12,6 @@ internal sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<C
         var options = new DbContextOptionsBuilder<CrossLabDbContext>()
             .UseNpgsql("Host=localhost;Database=crosslab;Username=crosslab;Password=design-time-only")
             .Options;
-        return new CrossLabDbContext(options);
+        return new CrossLabDbContext(options, new AccessContext());
     }
 }

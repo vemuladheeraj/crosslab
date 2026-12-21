@@ -1,5 +1,7 @@
 using CrossLab.Application.Abstractions;
+using CrossLab.Application.Identity;
 using CrossLab.Contracts.Nodes;
+using CrossLab.Domain.Identity;
 using CrossLab.Domain.Nodes;
 using Microsoft.Extensions.Options;
 
@@ -14,38 +16,75 @@ public enum HeartbeatOutcome
 
 public sealed record HeartbeatResult(HeartbeatOutcome Outcome, NodeHeartbeatResponse? Response);
 
-/// <summary>Use cases for node registration, liveness and listing.</summary>
-public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> options, TimeProvider clock)
+/// <summary>
+/// What agents do: join, prove who they are, report. Runs in the system scope; a node is authorized by its own
+/// secret. Operators use <see cref="NodeAdminService"/>.
+/// </summary>
+public sealed class NodeService(INodeRepository nodes, AuditTrail audit, IOptions<NodeOptions> options, TimeProvider clock)
 {
+    private static readonly Error BadToken =
+        new(ErrorKind.Unauthorized, "The pairing code or registration token is not valid. Create a new pairing code.");
+
+    /// <summary>Shown on a node that gets no work because its gateway has no TLS.</summary>
+    public const string TlsRequiredTag = "problem:tls-required";
+
+    private static readonly string[] SessionTags = ["browser:", "playwright:", "android:"];
+
     private readonly NodeOptions _options = options.Value;
 
+    /// <summary>The shared token is off when it is not configured; pairing codes always work.</summary>
     public bool IsValidRegistrationToken(string? presented) =>
-        !string.IsNullOrEmpty(presented) && NodeSecrets.FixedTimeEquals(presented, _options.RegistrationToken);
+        !string.IsNullOrEmpty(presented)
+        && !string.IsNullOrEmpty(_options.RegistrationToken)
+        && NodeSecrets.FixedTimeEquals(presented, _options.RegistrationToken);
 
     /// <summary>
-    /// Registers a node. If a node with the same name already exists its secret is rotated and the
+    /// Registers a node. If the organization already has a node with this name, its secret is replaced and the
     /// same id is returned, so an agent that lost its local state can rejoin without leaving a ghost entry.
     /// </summary>
-    public async Task<RegisterNodeResponse> RegisterAsync(RegisterNodeRequest request, CancellationToken cancellationToken)
+    public async Task<Result<RegisterNodeResponse>> RegisterAsync(
+        RegisterNodeRequest request, string? token, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         var now = clock.GetUtcNow();
+        NodePairingCode? code = null;
+        if (!IsValidRegistrationToken(token))
+        {
+            code = string.IsNullOrWhiteSpace(token)
+                ? null
+                : await nodes.FindPairingCodeAsync(NodeSecrets.Hash(token.Trim()), cancellationToken).ConfigureAwait(false);
+            if (code is null || !code.IsUsable(now))
+            {
+                return BadToken;
+            }
+        }
+
+        var organizationId = code?.OrganizationId ?? Organization.DefaultId;
         var secret = NodeSecrets.Generate();
         var secretHash = NodeSecrets.Hash(secret);
-        var host = ToHostInfo(request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb, request.Capabilities, request.GatewayUrl);
+        var host = ToHostInfo(
+            request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb,
+            request.Capabilities, request.GatewayUrl, request.GatewayCertificates);
         var name = request.Name.Trim();
 
-        var node = await nodes.FindByNameAsync(name, cancellationToken).ConfigureAwait(false);
+        var node = await nodes.FindByNameAsync(organizationId, name, cancellationToken).ConfigureAwait(false);
         if (node is null)
         {
-            node = ExecutionNode.Register(name, host, secretHash, now);
+            node = ExecutionNode.Register(name, host, secretHash, now, organizationId);
             nodes.Add(node);
+        }
+        else if (node.RevokedAt is not null && code is null)
+        {
+            // Otherwise a revoked agent would simply let itself back in with the token it was installed with.
+            return Error.Forbidden("This node was revoked. It needs a new pairing code.");
         }
         else
         {
             node.ReRegister(host, secretHash, now);
         }
 
+        code?.Use(node.Id, now);
+        audit.RecordFor(organizationId, "node.register", "node", node.Id, code is null ? $"{name}, shared token" : $"{name}, pairing code");
         await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new RegisterNodeResponse(node.Id, secret, _options.HeartbeatIntervalSeconds);
     }
@@ -53,63 +92,58 @@ public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> opt
     public async Task<HeartbeatResult> HeartbeatAsync(Guid nodeId, string? secret, NodeHeartbeatRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var now = clock.GetUtcNow();
         var node = await nodes.FindByIdAsync(nodeId, cancellationToken).ConfigureAwait(false);
         if (node is null)
         {
             return new HeartbeatResult(HeartbeatOutcome.UnknownNode, null);
         }
 
-        if (!NodeSecrets.Verify(secret ?? string.Empty, node.SecretHash))
+        if (!NodeSecrets.Authenticate(node, secret, now))
         {
             return new HeartbeatResult(HeartbeatOutcome.InvalidSecret, null);
         }
 
         node.RecordHeartbeat(
-            ToHostInfo(request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb, request.Capabilities, request.GatewayUrl),
-            clock.GetUtcNow());
+            ToHostInfo(
+                request.OperatingSystem, request.Architecture, request.AgentVersion, request.CpuCount, request.MemoryMb,
+                request.Capabilities, request.GatewayUrl, request.GatewayCertificates),
+            now,
+            new NodeUsage(request.CpuPercent, request.MemoryUsedMb, request.DiskFreeMb));
         await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
+        var age = now - (node.SecretRotatedAt ?? node.RegisteredAt);
         return new HeartbeatResult(
             HeartbeatOutcome.Accepted,
-            new NodeHeartbeatResponse(node.Status.ToString(), _options.HeartbeatIntervalSeconds));
+            new NodeHeartbeatResponse(
+                node.Status.ToString(),
+                _options.HeartbeatIntervalSeconds,
+                RotateSecret: node.RotationRequested || age.TotalDays >= _options.SecretRotationDays));
     }
 
-    public async Task<IReadOnlyList<NodeDto>> ListAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Issues a replacement secret to a node that proved its current one. The old secret keeps working until the
+    /// node uses the new one, so a lost response does no harm.
+    /// </summary>
+    public async Task<(HeartbeatOutcome Outcome, RotateNodeSecretResponse? Response)> RotateSecretAsync(
+        Guid nodeId, string? secret, CancellationToken cancellationToken)
     {
-        var all = await nodes.ListAsync(cancellationToken).ConfigureAwait(false);
-        return all.Select(ToDto).ToList();
-    }
-
-    public async Task<NodeDto?> GetAsync(Guid id, CancellationToken cancellationToken)
-    {
-        var node = await nodes.FindByIdAsync(id, cancellationToken).ConfigureAwait(false);
-        return node is null ? null : ToDto(node);
-    }
-
-    public async Task<NodeDto?> DrainAsync(Guid id, CancellationToken cancellationToken)
-    {
-        var node = await nodes.FindByIdAsync(id, cancellationToken).ConfigureAwait(false);
+        var node = await nodes.FindByIdAsync(nodeId, cancellationToken).ConfigureAwait(false);
         if (node is null)
         {
-            return null;
+            return (HeartbeatOutcome.UnknownNode, null);
         }
 
-        node.Drain();
-        await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return ToDto(node);
-    }
-
-    public async Task<NodeDto?> UndrainAsync(Guid id, CancellationToken cancellationToken)
-    {
-        var node = await nodes.FindByIdAsync(id, cancellationToken).ConfigureAwait(false);
-        if (node is null)
+        if (!NodeSecrets.Authenticate(node, secret, clock.GetUtcNow()))
         {
-            return null;
+            return (HeartbeatOutcome.InvalidSecret, null);
         }
 
-        node.Undrain();
+        var next = NodeSecrets.Generate();
+        node.IssueSecret(NodeSecrets.Hash(next));
+        audit.RecordFor(node.OrganizationId, "node.secret-issued", "node", node.Id, node.Name);
         await nodes.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return ToDto(node);
+        return (HeartbeatOutcome.Accepted, new RotateNodeSecretResponse(next));
     }
 
     /// <summary>Marks nodes offline when they miss the heartbeat window.</summary>
@@ -127,30 +161,38 @@ public sealed class NodeService(INodeRepository nodes, IOptions<NodeOptions> opt
         return changed;
     }
 
-    internal static NodeDto ToDto(ExecutionNode n) => new(
-        n.Id,
-        n.Name,
-        n.Status.ToString(),
-        n.OperatingSystem,
-        n.Architecture,
-        n.AgentVersion,
-        n.CpuCount,
-        n.MemoryMb,
-        n.Capabilities,
-        n.RegisteredAt,
-        n.LastHeartbeatAt);
-
-    private static NodeHostInfo ToHostInfo(string os, string arch, string agentVersion, int cpu, long memoryMb, IReadOnlyList<string>? capabilities, string? gatewayUrl) =>
-        new(Clip(os, 256), Clip(arch, 32), Clip(agentVersion, 64), cpu, memoryMb, capabilities ?? [], ValidGatewayUrl(gatewayUrl));
-
-    private static string? ValidGatewayUrl(string? url) =>
-        url is { Length: <= 512 } && Uri.TryCreate(url, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"
-            ? parsed.AbsoluteUri
-            : null;
-
-    private static string Clip(string? value, int max)
+    private NodeHostInfo ToHostInfo(
+        string? os, string? architecture, string? version, int cpuCount, long memoryMb,
+        IReadOnlyList<string>? capabilities, string? gatewayUrl, IReadOnlyList<string>? certificates)
     {
-        var v = (value ?? string.Empty).Trim();
-        return v.Length <= max ? v : v[..max];
+        var url = NormalizeGatewayUrl(gatewayUrl);
+        var tags = (capabilities ?? []).Where(c => c is { Length: <= 128 }).Take(64);
+        if (_options.RequireTls && url?.StartsWith("http:", StringComparison.Ordinal) == true)
+        {
+            // Without these tags nothing is ever scheduled here, whatever kind of session it is.
+            url = null;
+            tags = tags.Where(c => !SessionTags.Any(p => c.StartsWith(p, StringComparison.OrdinalIgnoreCase))).Append(TlsRequiredTag);
+        }
+
+        return new(
+            Clip(os, 256),
+            Clip(architecture, 32),
+            Clip(version, 64),
+            cpuCount,
+            memoryMb,
+            tags.ToList(),
+            url,
+            url?.StartsWith("https:", StringComparison.Ordinal) == true
+                ? (certificates ?? []).Where(c => c is { Length: 64 } && c.All(char.IsAsciiHexDigit)).Select(c => c.ToUpperInvariant()).Take(2).ToList()
+                : []);
     }
+
+    private static string Clip(string? value, int max) =>
+        string.IsNullOrWhiteSpace(value) ? "unknown" : value.Length <= max ? value : value[..max];
+
+    private static string? NormalizeGatewayUrl(string? value) =>
+        value is { Length: <= 512 } && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment)
+            ? uri.AbsoluteUri
+            : null;
 }

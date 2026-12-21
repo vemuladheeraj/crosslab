@@ -24,6 +24,9 @@ const ARTIFACTS: Record<ArtifactDto['kind'], string> = {
   Video: 'Recording',
   PlaywrightTrace: 'Playwright trace',
   Logcat: 'Android logcat',
+  NetworkLog: 'Network log',
+  UiHierarchy: 'UI hierarchy',
+  Download: 'Downloaded file',
 }
 
 export const artifactLabel = (kind: ArtifactDto['kind']) => ARTIFACTS[kind] ?? humanize(kind)

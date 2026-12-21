@@ -1,3 +1,4 @@
+using CrossLab.Application.Operations;
 using CrossLab.Application.Sessions;
 using Microsoft.Extensions.Options;
 using SessionOptions = CrossLab.Application.Sessions.SessionOptions;
@@ -27,15 +28,15 @@ internal sealed partial class SessionCoordinatorService(
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
+                await using var scope = scopes.CreateSystemScope();
                 await scope.ServiceProvider.GetRequiredService<SessionCoordinator>()
                     .TickAsync(stoppingToken).ConfigureAwait(false);
 
                 if (clock.GetUtcNow() >= nextRetention)
                 {
                     nextRetention = clock.GetUtcNow() + RetentionInterval;
-                    await scope.ServiceProvider.GetRequiredService<ArtifactService>()
-                        .ApplyRetentionAsync(stoppingToken).ConfigureAwait(false);
+                    await scope.ServiceProvider.GetRequiredService<RetentionService>()
+                        .ApplyAsync(stoppingToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)

@@ -341,6 +341,7 @@ public sealed class SessionApiTests : IDisposable
     private async Task TickAsync()
     {
         await using var scope = _factory.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CrossLab.Application.Identity.AccessContext>().UseSystem();
         await scope.ServiceProvider.GetRequiredService<SessionCoordinator>().TickAsync(CancellationToken.None);
     }
 }

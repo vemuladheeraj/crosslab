@@ -1,13 +1,15 @@
 import { useCallback, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { AndroidAppInfoDto, ArtifactDto, CreateSessionResponse, SessionDto, SessionEventDto } from '../api/types'
+import { AndroidDevicePanel } from '../components/AndroidDevicePanel'
+import { AndroidViewer } from '../components/AndroidViewer'
 import { BrowserViewer } from '../components/BrowserViewer'
 import { FileList, Recording, Screenshots } from '../components/Evidence'
 import { StatusBadge } from '../components/StatusBadge'
 import { ErrorBox, Facts, PageHeader, Polled, Section, secondaryButtonClass } from '../components/ui'
 import { formatMemory } from '../lib/format'
 import { humanize } from '../lib/labels'
-import { canStop, formatDuration, isEnded, isLive, isPending, sessionName, sessionTitle } from '../lib/sessions'
+import { formatDuration, isEnded, isLive, isPending, sessionControls, sessionName, sessionTitle } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
 
 export function SessionDetail({ id, created }: { id: string; created?: CreateSessionResponse }) {
@@ -25,9 +27,16 @@ export function SessionDetail({ id, created }: { id: string; created?: CreateSes
             <div className="min-w-0 space-y-10">
               <Stage session={data} created={created} artifacts={artifacts.data ?? []} />
               {data.engine === 'Android' && isLive(data.state) && (
-                <Section title="Android apps">
-                  <AndroidAppsPanel sessionId={id} />
-                </Section>
+                <>
+                  {sessionControls(data).android && (
+                    <Section title="Android apps">
+                      <AndroidAppsPanel sessionId={id} />
+                    </Section>
+                  )}
+                  <Section title="Device">
+                    <AndroidDevicePanel sessionId={id} canControl={data.canControl} />
+                  </Section>
+                </>
               )}
               {screenshots.length > 0 && (
                 <Section title="Screenshots">
@@ -68,6 +77,7 @@ function Header({ session }: { session: SessionDto }) {
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string>()
   const [note, setNote] = useState<string>()
+  const may = sessionControls(session)
 
   const run = (action: () => Promise<unknown>, onSuccess?: (result: unknown) => void) => {
     setBusy(true)
@@ -92,7 +102,7 @@ function Header({ session }: { session: SessionDto }) {
                 View run
               </a>
             )}
-            {(session.engine === 'Selenium' || session.engine === 'Android') && isLive(session.state) && (
+            {may.screenshot && (
               <button
                 type="button"
                 className={secondaryButtonClass}
@@ -102,7 +112,7 @@ function Header({ session }: { session: SessionDto }) {
                 Take screenshot
               </button>
             )}
-            {session.engine === 'Android' && isLive(session.state) && (
+            {may.android && (
               <>
                 <button
                   type="button"
@@ -132,7 +142,7 @@ function Header({ session }: { session: SessionDto }) {
                 </button>
               </>
             )}
-            {canStop(session.state) && (
+            {may.stop && (
               <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(() => api.stopSession(session.id))}>
                 Stop session
               </button>
@@ -158,7 +168,8 @@ function Stage({ session, created, artifacts }: { session: SessionDto; created?:
   const open = !isEnded(session.state)
   // Recordings open on a black frame, so the last screenshot stands in until playback starts.
   const screenshot = artifacts.findLast((a) => a.kind === 'Screenshot')
-  const liveSelenium = isLive(session.state) && session.engine === 'Selenium'
+  const live = isLive(session.state)
+  const liveSelenium = sessionControls(session).browserView
 
   return (
     <>
@@ -193,6 +204,10 @@ function Stage({ session, created, artifacts }: { session: SessionDto; created?:
         </div>
       )}
       {liveSelenium && session.mode === 'Manual' && <BrowserViewer sessionId={session.id} />}
+      {live && !session.canControl && session.engine === 'Selenium' && (
+        <p className="text-ink-soft">The live view is open to people who can control this session.</p>
+      )}
+      {live && session.engine === 'Android' && <AndroidViewer sessionId={session.id} />}
       {liveSelenium && session.mode === 'Automated' && <WatchToggle sessionId={session.id} />}
       {artifacts
         .filter((a) => a.kind === 'Video')

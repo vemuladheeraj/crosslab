@@ -34,7 +34,7 @@ public sealed class BrowserSessionTests : IDisposable
     private readonly HttpClient _api;
     private readonly List<Guid> _created = [];
 
-    public BrowserSessionTests() => _api = new HttpClient { BaseAddress = _baseUrl };
+    public BrowserSessionTests() => _api = E2EApi.CreateClient(_baseUrl);
 
     [LiveStackFact]
     public async Task Selenium_test_drives_chrome_and_quit_cleans_up()
@@ -105,7 +105,7 @@ public sealed class BrowserSessionTests : IDisposable
         using (var socket = new ClientWebSocket())
         {
             socket.Options.AddSubProtocol("binary");
-            var url = new UriBuilder(new Uri(_baseUrl, connection!.ViewerPath)) { Scheme = "ws" }.Uri;
+            var url = new UriBuilder(new Uri(_baseUrl, connection!.ViewerPath)) { Scheme = _baseUrl.Scheme == Uri.UriSchemeHttps ? "wss" : "ws" }.Uri;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await socket.ConnectAsync(url, timeout.Token);
             var buffer = new byte[12];

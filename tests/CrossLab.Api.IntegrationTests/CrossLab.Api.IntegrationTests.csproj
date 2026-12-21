@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\ControlPlane\CrossLab.Api\CrossLab.Api.csproj" />
+    <ProjectReference Include="..\..\src\Cli\CrossLab.Cli\CrossLab.Cli.csproj" />
   </ItemGroup>
 </Project>

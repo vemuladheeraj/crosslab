@@ -112,6 +112,11 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      # The browser images fill the runner's disk, which has tools on it that this job never uses.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Pull the catalogue's browser images
         run: |
           jq -r '.Sessions.Environments[].Image' src/ControlPlane/CrossLab.Api/appsettings.json | sort -u | xargs -n1 docker pull --quiet

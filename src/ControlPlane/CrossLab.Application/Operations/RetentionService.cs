@@ -7,14 +7,13 @@ namespace CrossLab.Application.Operations;
 
 /// <summary>
 /// Deletes what is past its keeping time. Evidence follows each organization's setting; sessions, sign-ins and
-/// the audit trail follow the installation's. Runs in the system scope, in small batches.
+/// the audit trail follow the installation's. A session stays for as long as it has evidence. Runs in the system scope, in small batches.
 /// </summary>
 public sealed class RetentionService(
     ISessionRepository sessions,
     IOrganizationRepository organizations,
     IUserRepository users,
     IAuditRepository audit,
-    IArtifactStore store,
     ArtifactService artifacts,
     IOptions<RetentionOptions> options,
     TimeProvider clock)
@@ -32,11 +31,6 @@ public sealed class RetentionService(
         foreach (var session in await sessions.ListFinishedBeforeAsync(
             now.AddDays(-options.Value.SessionDays), Batch, cancellationToken).ConfigureAwait(false))
         {
-            foreach (var artifact in await sessions.ListArtifactsAsync(session.Id, cancellationToken).ConfigureAwait(false))
-            {
-                store.Delete(session.Id, artifact.Id);
-            }
-
             sessions.Remove(session);
         }
 

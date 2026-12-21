@@ -13,14 +13,17 @@ internal sealed class ViewerTickets(TimeProvider clock)
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
 
-    public (string Ticket, DateTimeOffset ExpiresAt) Issue(Guid sessionId)
+    public const string Vnc = "vnc";
+
+    /// <param name="purpose">What the ticket opens. A ticket for one purpose is no good for another.</param>
+    public (string Ticket, DateTimeOffset ExpiresAt) Issue(Guid sessionId, string purpose = Vnc)
     {
         var expires = clock.GetUtcNow().Add(Lifetime);
         var seconds = expires.ToUnixTimeSeconds();
-        return ($"{seconds.ToString(CultureInfo.InvariantCulture)}.{Sign(sessionId, seconds)}", expires);
+        return ($"{seconds.ToString(CultureInfo.InvariantCulture)}.{Sign(sessionId, seconds, purpose)}", expires);
     }
 
-    public bool IsValid(Guid sessionId, string? ticket)
+    public bool IsValid(Guid sessionId, string? ticket, string purpose = Vnc)
     {
         var parts = ticket?.Split('.');
         if (parts is not { Length: 2 }
@@ -31,9 +34,9 @@ internal sealed class ViewerTickets(TimeProvider clock)
         }
 
         return CryptographicOperations.FixedTimeEquals(
-            Encoding.ASCII.GetBytes(parts[1]), Encoding.ASCII.GetBytes(Sign(sessionId, seconds)));
+            Encoding.ASCII.GetBytes(parts[1]), Encoding.ASCII.GetBytes(Sign(sessionId, seconds, purpose)));
     }
 
-    private string Sign(Guid sessionId, long expires) =>
-        Convert.ToHexString(HMACSHA256.HashData(_key, Encoding.ASCII.GetBytes($"{sessionId:N}:{expires}")));
+    private string Sign(Guid sessionId, long expires, string purpose) =>
+        Convert.ToHexString(HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes($"{sessionId:N}:{expires}:{purpose}")));
 }

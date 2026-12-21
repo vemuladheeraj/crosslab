@@ -151,6 +151,66 @@ public sealed class AndroidAppAndEvidenceApiTests : IDisposable
         Assert.Contains(expected, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Live_view_tickets_carry_the_holder_s_rights()
+    {
+        await using var fakeNode = await StartFakeNodeGatewayAsync();
+        var sessionId = await CreateReadyAndroidAsync(await RegisterAsync(fakeNode.Url), "crosslab_demo");
+        var session = await _client.GetJsonAsync<SessionDto>($"{ApiRoutes.Sessions}/{sessionId}");
+        var stream = $"{ApiRoutes.Sessions}/{sessionId}/android/stream";
+
+        var control = await _client.PostAsync(stream.Relative(), null).ReadAsync<AndroidStreamConnectionDto>();
+        Assert.Equal("control", control.Mode);
+        using var anonymous = _factory.CreateAnonymousClient();
+        var forwarded = await anonymous.GetStringAsync(control.Url.TrimStart('/').Relative());
+        Assert.Equal("?mode=control&video=h264|1", forwarded);
+
+        // A view ticket cannot be turned into a control ticket, and tickets are bound to their session.
+        var (viewer, _) = await _factory.AddMemberAsync("Viewer", [session.ProjectId!.Value]);
+        using (viewer)
+        {
+            var view = await viewer.PostAsync($"{stream}?pngOnly=true".Relative(), null).ReadAsync<AndroidStreamConnectionDto>();
+            Assert.Equal("view", view.Mode);
+            Assert.Equal("?mode=view&video=png|1", await anonymous.GetStringAsync(view.Url.TrimStart('/').Relative()));
+            await anonymous.GetAsync(view.Url.TrimStart('/').Replace("mode=view", "mode=control", StringComparison.Ordinal).Relative())
+                .ExpectAsync(HttpStatusCode.Unauthorized);
+            await anonymous.GetAsync(view.Url.TrimStart('/').Replace(sessionId.ToString(), Guid.NewGuid().ToString(), StringComparison.Ordinal).Relative())
+                .ExpectAsync(HttpStatusCode.Unauthorized);
+
+            // Viewers see the device, but changing it or reading what is on screen needs control.
+            Assert.Equal("Pixel", (await viewer.GetJsonAsync<AndroidDeviceInfoDto>($"{ApiRoutes.Sessions}/{sessionId}/android/device")).Model);
+            await viewer.PutAsJsonAsync($"{ApiRoutes.Sessions}/{sessionId}/android/device", new AndroidDeviceSettingsRequest(Rotation: 1))
+                .ExpectAsync(HttpStatusCode.Forbidden);
+            await viewer.GetAsync($"{ApiRoutes.Sessions}/{sessionId}/android/ui".Relative()).ExpectAsync(HttpStatusCode.Forbidden);
+        }
+
+        await anonymous.GetAsync($"{stream}?ticket=1.ABC&mode=control".Relative()).ExpectAsync(HttpStatusCode.Unauthorized);
+        var (outsider, _) = await _factory.AddOutsiderAsync();
+        using (outsider)
+        {
+            await outsider.PostAsync(stream.Relative(), null).ExpectAsync(HttpStatusCode.NotFound);
+        }
+    }
+
+    [Fact]
+    public async Task Device_changes_are_checked_and_recorded()
+    {
+        await using var fakeNode = await StartFakeNodeGatewayAsync();
+        var sessionId = await CreateReadyAndroidAsync(await RegisterAsync(fakeNode.Url), "crosslab_demo");
+        var device = $"{ApiRoutes.Sessions}/{sessionId}/android/device";
+
+        await _client.PutAsJsonAsync(device, new AndroidDeviceSettingsRequest(TimeZone: "UTC; reboot")).ExpectAsync(HttpStatusCode.BadRequest);
+        await _client.PutAsJsonAsync(device, new AndroidDeviceSettingsRequest()).ExpectAsync(HttpStatusCode.BadRequest);
+        await _client.PutAsJsonAsync(device, new AndroidDeviceSettingsRequest(Rotation: 1, NetworkProfile: "slow-3g", Latitude: 52.5, Longitude: 13.4))
+            .ExpectAsync(HttpStatusCode.OK);
+        var events = await _client.GetJsonAsync<List<SessionEventDto>>($"{ApiRoutes.Sessions}/{sessionId}/events");
+        Assert.Contains(events, e => e.Message == "Device changed: rotation 90°, network slow-3g, location.");
+
+        Assert.StartsWith("<hierarchy", await _client.GetStringAsync($"{ApiRoutes.Sessions}/{sessionId}/android/ui"), StringComparison.Ordinal);
+        var saved = await _client.PostAsync($"{ApiRoutes.Sessions}/{sessionId}/android/ui".Relative(), null).ReadAsync<ArtifactDto>();
+        Assert.Equal("UiHierarchy", saved.Kind);
+    }
+
     private static byte[] MakeValidApk()
     {
         using var ms = new MemoryStream();
@@ -187,6 +247,7 @@ public sealed class AndroidAppAndEvidenceApiTests : IDisposable
         var created = (await resp.Content.ReadFromJsonAsync<CreateSessionResponse>())!;
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
+            scope.ServiceProvider.GetRequiredService<CrossLab.Application.Identity.AccessContext>().UseSystem();
             await scope.ServiceProvider.GetRequiredService<SessionCoordinator>().TickAsync(CancellationToken.None);
         }
 
@@ -225,6 +286,8 @@ public sealed class AndroidAppAndEvidenceApiTests : IDisposable
         var app = builder.Build();
         FakeNodeGateway? holder = null;
 
+        app.MapGet("sessions/{id:guid}/android/stream", (HttpContext ctx) =>
+            Results.Text($"{ctx.Request.QueryString}|{ctx.Request.Headers[GatewayRoutes.SessionKeyHeader].Count}"));
         app.Map("sessions/{id:guid}/android/{**action}", async (Guid id, string? action, HttpContext ctx) =>
         {
             if (string.IsNullOrWhiteSpace(ctx.Request.Headers[GatewayRoutes.SessionKeyHeader]))
@@ -263,6 +326,16 @@ public sealed class AndroidAppAndEvidenceApiTests : IDisposable
                 case "recording/stop" when holder.RecordingError is { } error:
                     ctx.Response.StatusCode = StatusCodes.Status409Conflict;
                     await ctx.Response.WriteAsJsonAsync(new { error });
+                    break;
+                case "device" when HttpMethods.IsGet(ctx.Request.Method):
+                    await ctx.Response.WriteAsJsonAsync(new AndroidDeviceInfoDto(
+                        "Pixel", "16", "36", "x86_64", 1080, 2400, 420, 0, false, false, "Etc/UTC", "en-US", 100, null, []));
+                    break;
+                case "device":
+                    await ctx.Response.WriteAsJsonAsync(new AndroidDeviceSettingsResultDto(true, "Device updated."));
+                    break;
+                case "ui":
+                    await ctx.Response.WriteAsync("<hierarchy rotation=\"0\"/>");
                     break;
                 case "recording/stop":
                     ctx.Response.ContentType = "video/mp4";

@@ -33,8 +33,57 @@ internal static class SessionGateway
         app.MapGet("sessions/{id:guid}/vnc", ForwardViewerAsync);
         app.MapGet("sessions/{id:guid}/pw", ForwardPlaywrightAsync);
         app.Map("sessions/{id:guid}/appium/{**path}", ForwardAppiumAsync);
+        app.MapGet("sessions/{id:guid}/android/stream", StreamAndroidAsync);
         app.Map("sessions/{id:guid}/android/{**action}", HandleAndroidAsync);
         return app;
+    }
+
+    private static async Task StreamAndroidAsync(
+        Guid id, HttpContext context, AndroidSessionSupervisor android, AndroidStreamService streams)
+    {
+        if (AuthorizeAndroid(id, context, android) is not { } live)
+        {
+            return;
+        }
+
+        if (!context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (!streams.TryAddViewer(id))
+        {
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            return;
+        }
+
+        try
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            var request = new AndroidStreamRequest(
+                CanControl: context.Request.Query["mode"] == "control",
+                PngOnly: context.Request.Query["video"] == "png");
+            await streams.RunAsync(socket, live, request, () => android.FindLiveSession(id) is not null, context.RequestAborted);
+        }
+        finally
+        {
+            streams.RemoveViewer(id);
+        }
+    }
+
+    private static LiveAndroidSession? AuthorizeAndroid(Guid id, HttpContext context, AndroidSessionSupervisor android)
+    {
+        var presented = context.Request.Headers[GatewayRoutes.SessionKeyHeader].ToString();
+        var live = android.FindLiveSession(id);
+        if (live is null || !CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(presented), Encoding.UTF8.GetBytes(live.RuntimeSecret)))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return null;
+        }
+
+        return live;
     }
 
     private static async Task HandleAndroidAsync(
@@ -44,14 +93,11 @@ internal static class SessionGateway
         AndroidSessionSupervisor android,
         IAndroidAppService apps,
         IAndroidEvidenceService evidence,
+        IAndroidDeviceControl devices,
         Microsoft.Extensions.Options.IOptions<AndroidOptions> options)
     {
-        var presented = context.Request.Headers[GatewayRoutes.SessionKeyHeader].ToString();
-        var live = android.FindLiveSession(id);
-        if (live is null || !CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(presented), Encoding.UTF8.GetBytes(live.RuntimeSecret)))
+        if (AuthorizeAndroid(id, context, android) is not { } live)
         {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
 
@@ -157,6 +203,46 @@ internal static class SessionGateway
             }
         }
 
+        if (segments is ["device"] && HttpMethods.IsGet(method))
+        {
+            if (await devices.GetInfoAsync(live.AdbSerial, ct) is { } info)
+            {
+                await context.Response.WriteAsJsonAsync(info, ct);
+            }
+            else
+            {
+                context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            }
+
+            return;
+        }
+
+        if (segments is ["device"] && HttpMethods.IsPut(method))
+        {
+            var settings = await ReadJsonAsync<AndroidDeviceSettingsRequest>(context);
+            var applied = settings is null
+                ? new AndroidDeviceSettingsResultDto(false, "The request body is not valid.")
+                : await devices.ApplyAsync(live.AdbSerial, settings, ct);
+            context.Response.StatusCode = applied.Succeeded ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(applied, ct);
+            return;
+        }
+
+        if (segments is ["ui"] && HttpMethods.IsGet(method))
+        {
+            if (await devices.GetUiHierarchyAsync(id, live.AdbSerial, ct) is { } xml)
+            {
+                context.Response.ContentType = "application/xml; charset=utf-8";
+                await context.Response.WriteAsync(xml, ct);
+            }
+            else
+            {
+                context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            }
+
+            return;
+        }
+
         if (segments.Length == 1 && segments[0] == "screenshot" && HttpMethods.IsPost(method))
         {
             var png = await evidence.CaptureScreenshotAsync(id, live.AdbSerial, ct);
@@ -222,6 +308,19 @@ internal static class SessionGateway
         }
 
         context.Response.StatusCode = StatusCodes.Status404NotFound;
+    }
+
+    private static async Task<T?> ReadJsonAsync<T>(HttpContext context)
+        where T : class
+    {
+        try
+        {
+            return await context.Request.ReadFromJsonAsync<T>(context.RequestAborted);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static async Task<byte[]?> ReadBoundedBytesAsync(Stream body, long maxBytes, CancellationToken ct)

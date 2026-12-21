@@ -24,8 +24,17 @@ public sealed class SessionOptions
     [Range(30, 3600)]
     public int StartupTimeoutSeconds { get; set; } = 600;
 
+    /// <summary>Most sessions running at once in the whole installation. Further ones wait in the queue.</summary>
     [Range(1, 1000)]
     public int MaxActiveSessions { get; set; } = 10;
+
+    /// <summary>Most sessions one organization may have waiting. Further requests are refused.</summary>
+    [Range(1, 10000)]
+    public int MaxQueuedSessions { get; set; } = 50;
+
+    /// <summary>How long a browser started in advance waits for a user before it is replaced.</summary>
+    [Range(5, 1440)]
+    public int WarmIdleMinutes { get; set; } = 60;
 
     [Range(1, 60)]
     public int SyncIntervalSeconds { get; set; } = 2;
@@ -62,6 +71,10 @@ public sealed class BrowserEnvironment
     public double Cpu { get; set; } = 2;
 
     public int MemoryMb { get; set; } = 2048;
+
+    /// <summary>Limit on running sessions of this environment across the installation; null for none.</summary>
+    [Range(1, 1000)]
+    public int? MaxConcurrentSessions { get; set; }
 }
 
 public sealed class ArtifactOptions
@@ -70,6 +83,18 @@ public sealed class ArtifactOptions
 
     /// <summary>Directory for evidence files. Relative paths are under the API's content root.</summary>
     public string Directory { get; set; } = "artifacts";
+
+    /// <summary>
+    /// Encrypts evidence files: <c>id:key</c>, where the key is 32 random bytes in base64 and the id is any short
+    /// name. Keep it away from the files and their backups; without it they cannot be read. Empty stores them as they are.
+    /// </summary>
+    public string EncryptionKey { get; set; } = string.Empty;
+
+    /// <summary>Keys that were in use before, separated by commas. Files under them are moved to the current key at start.</summary>
+    public string PreviousEncryptionKeys { get; set; } = string.Empty;
+
+    /// <summary>Refuses to start without a key, and refuses files that are not encrypted.</summary>
+    public bool RequireEncryption { get; set; }
 
     [Range(1, 3650)]
     public int RetentionDays { get; set; } = 7;

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # The release workflow runs all of this first.
 
 permissions:
   contents: read
@@ -72,6 +73,26 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  sdks:
+    name: TypeScript and Python packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - name: Fail if the generated types do not match the OpenAPI document
+        run: node sdk/generate.mjs --check
+      - run: npm ci && npm test
+        working-directory: sdk/typescript
+      - run: pip install -e "sdk/python[dev]" && cd sdk/python && mypy && python -m pytest
+
   docker:
     name: Docker images
     runs-on: ubuntu-latest
@@ -96,14 +117,45 @@ jobs:
           jq -r '.Sessions.Environments[].Image' src/ControlPlane/CrossLab.Api/appsettings.json | sort -u | xargs -n1 docker pull --quiet
           VIDEO_IMAGE=$(jq -r '.Agent.Runtime.VideoImage // empty' src/NodeAgent/CrossLab.NodeAgent/appsettings.json)
           if [ -n "$VIDEO_IMAGE" ]; then docker pull --quiet "$VIDEO_IMAGE"; fi
-      - run: docker compose up -d --build
+      - name: Start the stack with a one-time setup token
+        run: |
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          echo "CROSSLAB_SETUP_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CROSSLAB_SETUP_TOKEN=$token" > .env
+          docker compose up -d --build
+      - name: Create the first account and an API key for the tests
+        run: |
+          timeout 120 bash -c 'until curl -fs http://localhost:5080/health/ready >/dev/null; do sleep 2; done'
+          password=$(openssl rand -hex 24)
+          access=$(curl -fsS -H 'Content-Type: application/json' "http://localhost:5080/api/v1/auth/register?tokens=true" \
+            -d "{\"email\":\"ci@crosslab.test\",\"password\":\"$password\",\"displayName\":\"CI\",\"setupToken\":\"$CROSSLAB_SETUP_TOKEN\"}" | jq -r .accessToken)
+          key=$(curl -fsS -H "Authorization: Bearer $access" -H 'Content-Type: application/json' http://localhost:5080/api/v1/api-keys \
+            -d '{"name":"ci","scopes":["sessions:view","sessions:create","sessions:control","nodes:view","runs:view","runs:write"],"expiresInDays":1}' | jq -r .key)
+          echo "::add-mask::$key"
+          echo "CROSSLAB_E2E_API_KEY=$key" >> "$GITHUB_ENV"
       - name: Wait for a node that can run browsers
         run: |
-          timeout 180 bash -c 'until curl -fs http://localhost:5080/api/v1/environments | jq -e "all(.available)" >/dev/null; do sleep 2; done'
+          timeout 180 bash -c 'until curl -fs -H "Authorization: Bearer $CROSSLAB_E2E_API_KEY" http://localhost:5080/api/v1/environments | jq -e "all(.available)" >/dev/null; do sleep 2; done'
       - name: Run Selenium, viewer, expiry and cleanup tests
         env:
           CROSSLAB_E2E_URL: http://localhost:5080/
         run: dotnet test tests/CrossLab.E2E.Tests --logger "console;verbosity=normal"
+      # The same samples and command that the documentation shows to users.
+      - name: Run the samples with crosslab exec
+        env:
+          CROSSLAB_URL: http://localhost:5080
+        run: |
+          export CROSSLAB_API_KEY="$CROSSLAB_E2E_API_KEY"
+          dotnet publish src/Cli/CrossLab.Cli -c Release -o "$RUNNER_TEMP/cli"
+          export PATH="$RUNNER_TEMP/cli:$PATH"
+          crosslab doctor
+          (cd samples/selenium-csharp && crosslab exec --results "TestResults/*.trx" -- dotnet test --logger trx)
+          (cd samples/python && python3 -m venv .venv && .venv/bin/pip install --quiet -r requirements.txt &&
+            crosslab exec --results results.xml -- .venv/bin/python -m pytest --junitxml results.xml)
+          (cd samples/java && crosslab exec chrome --results "target/surefire-reports/*.xml" -- mvn --batch-mode --quiet test)
+          npm --prefix sdk/typescript ci && npm --prefix sdk/typescript run build
+          (cd samples/playwright-typescript && npm install --no-audit --no-fund && crosslab exec --results results.json -- npm test)
       - name: Service logs
         if: failure()
         run: docker compose logs --no-color

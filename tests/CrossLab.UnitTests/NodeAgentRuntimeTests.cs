@@ -69,6 +69,22 @@ public class NodeAgentRuntimeTests
     }
 
     [Fact]
+    public void Settings_reach_the_container_and_unsafe_ones_stop_the_start()
+    {
+        var assignment = Assignment(Guid.NewGuid()) with
+        {
+            Settings = new SessionSettings(1600, 900, "de-DE", "Europe/Berlin", new Dictionary<string, string> { ["SE_SCREEN_DPI"] = "120" }),
+        };
+        var (_, environment) = Runtime(new FakeDocker()).BuildRunCommand(assignment, "runtime-secret", 600);
+        Assert.Equal(("1600", "900", "de_DE", "Europe/Berlin", "120"), (
+            environment["SE_SCREEN_WIDTH"], environment["SE_SCREEN_HEIGHT"], environment["LANGUAGE"], environment["TZ"], environment["SE_SCREEN_DPI"]));
+
+        var unsafeSettings = new SessionSettings(Variables: new Dictionary<string, string> { ["SE_VNC_NO_PASSWORD"] = "1" });
+        Assert.Throws<InvalidOperationException>(() =>
+            Runtime(new FakeDocker()).BuildRunCommand(assignment with { Settings = unsafeSettings }, "runtime-secret", 600));
+    }
+
+    [Fact]
     public void Containerised_agent_publishes_no_ports()
     {
         var (arguments, _) = Runtime(new FakeDocker(), ContainerConnectivity.Network)
@@ -153,7 +169,7 @@ public class NodeAgentRuntimeTests
 
         var capabilities = await Runtime(docker).DiscoverAsync(CancellationToken.None);
 
-        Assert.Equal(available ? ["docker", "browser:chrome"] : [], capabilities);
+        Assert.Equal(available ? ["docker", "session-settings", "browser:chrome"] : [], capabilities);
     }
 
     [Fact]
@@ -252,7 +268,7 @@ public class NodeAgentRuntimeTests
             docker, videoImage: "selenium/video:ffmpeg-9.0.3-20261212", includePlaywright: true)
             .DiscoverAsync(CancellationToken.None);
 
-        Assert.Equal(["docker", "browser:chrome", "playwright:chromium", "video"], capabilities);
+        Assert.Equal(["docker", "session-settings", "browser:chrome", "playwright:chromium", "video"], capabilities);
     }
 
     [Fact]
@@ -375,7 +391,7 @@ public class NodeAgentRuntimeTests
         }
 
         public Task<string> OpenBrowserAsync(
-            RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken) =>
+            RuntimeEndpoints endpoints, string runtimeSecret, SessionAssignment assignment, CancellationToken cancellationToken) =>
             Task.FromResult("driver-1");
     }
 }

@@ -14,7 +14,7 @@ internal sealed partial class NodeLivenessMonitor(IServiceScopeFactory scopes, I
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
+                await using var scope = scopes.CreateSystemScope();
                 var nodes = scope.ServiceProvider.GetRequiredService<NodeService>();
                 var changed = await nodes.MarkStaleNodesOfflineAsync(stoppingToken).ConfigureAwait(false);
                 if (changed > 0)

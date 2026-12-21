@@ -1,0 +1,20 @@
+# HTTPS in front of the dashboard (which also proxies the API, WebDriver, Playwright and MCP).
+# Caddy obtains and renews the certificate for CROSSLAB_DOMAIN automatically.
+{$CROSSLAB_DOMAIN} {
+	{$CROSSLAB_TLS}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	# Viewer tickets and Playwright tokens can be in query strings: no access log.
+	log {
+		output discard
+	}
+	reverse_proxy dashboard:80 {
+		# Selenium commands and live views can be long; WebSockets are proxied as-is.
+		transport http {
+			read_timeout 1h
+		}
+	}
+}

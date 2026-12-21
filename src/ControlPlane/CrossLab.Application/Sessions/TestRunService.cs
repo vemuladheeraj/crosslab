@@ -1,4 +1,5 @@
 using CrossLab.Application.Abstractions;
+using CrossLab.Application.Identity;
 using CrossLab.Contracts.Sessions;
 using CrossLab.Domain.Sessions;
 
@@ -7,7 +8,8 @@ namespace CrossLab.Application.Sessions;
 public sealed record CreateTestRunResult(TestRunDto? Run, Dictionary<string, string[]>? Errors);
 
 /// <summary>Groups browser sessions into historical test runs for CI and QA reporting.</summary>
-public sealed class TestRunService(ISessionRepository sessions, INodeRepository nodes, TimeProvider clock)
+public sealed class TestRunService(
+    ISessionRepository sessions, ITestResultRepository results, INodeRepository nodes, ProjectService projects, AccessContext access, TimeProvider clock)
 {
     public async Task<CreateTestRunResult> CreateAsync(CreateTestRunRequest? request, CancellationToken cancellationToken)
     {
@@ -24,16 +26,28 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
             return new CreateTestRunResult(null, errors);
         }
 
-        var run = TestRun.Create(request.Name, request.Branch, request.CommitSha, request.ExternalId, request.Tags, clock.GetUtcNow());
+        var project = await projects.ResolveAsync(request.ProjectId, cancellationToken).ConfigureAwait(false);
+        if (project.Error is { } error)
+        {
+            errors[error.Field!] = [error.Message];
+            return new CreateTestRunResult(null, errors);
+        }
+
+        var run = TestRun.Create(request.Name, request.Branch, request.CommitSha, request.ExternalId, request.Tags, clock.GetUtcNow())
+            .OwnedBy(access.RequiredOrganizationId, project.Value!.Id, access.UserId);
         sessions.AddTestRun(run);
         await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new CreateTestRunResult(ToDto(run, []), null);
     }
 
-    public async Task<IReadOnlyList<TestRunDto>> ListAsync(int limit, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TestRunDto>> ListAsync(TestRunQuery query, CancellationToken cancellationToken)
     {
-        var capped = Math.Clamp(limit <= 0 ? 50 : limit, 1, 200);
-        var runs = await sessions.ListTestRunsAsync(capped, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(query);
+        TestRunStatus? status = Enum.TryParse<TestRunStatus>(query.Status, ignoreCase: true, out var s) && Enum.IsDefined(s) ? s : null;
+        var filter = new TestRunFilter(
+            status, query.Branch?.Trim(), query.Search, query.ProjectId, query.Before?.ToUniversalTime(),
+            Math.Clamp(query.Limit <= 0 ? 50 : query.Limit, 1, 200));
+        var runs = await results.ListRunsAsync(filter, cancellationToken).ConfigureAwait(false);
         if (runs.Count == 0)
         {
             return [];
@@ -45,8 +59,9 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
             .GroupBy(s => s.TestRunId!.Value)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var reports = (await results.ListReportsAsync(ids, cancellationToken).ConfigureAwait(false)).ToLookup(r => r.TestRunId);
         return runs
-            .Select(r => ToDto(r, grouped.GetValueOrDefault(r.Id) ?? []))
+            .Select(r => ToDto(r, grouped.GetValueOrDefault(r.Id) ?? [], [.. reports[r.Id]]))
             .ToList();
     }
 
@@ -60,8 +75,9 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
 
         var runSessions = await sessions.ListSessionsForRunAsync(id, cancellationToken).ConfigureAwait(false);
         var names = (await nodes.ListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(n => n.Id, n => n.Name);
-        var sessionDtos = runSessions.Select(s => s.ToDto(s.NodeId is { } nodeId ? names.GetValueOrDefault(nodeId) : null)).ToList();
-        return new TestRunDetailDto(ToDto(run, runSessions), sessionDtos);
+        var sessionDtos = runSessions.Select(s => s.ToDto(s.NodeId is { } nodeId ? names.GetValueOrDefault(nodeId, "shared node") : null)).ToList();
+        var reports = await results.ListReportsAsync([id], cancellationToken).ConfigureAwait(false);
+        return new TestRunDetailDto(ToDto(run, runSessions, reports), sessionDtos, reports.Select(TestResultService.ToDto).ToList());
     }
 
     public async Task<TestRunDto?> CompleteAsync(Guid id, CompleteTestRunRequest? request, CancellationToken cancellationToken)
@@ -73,16 +89,18 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
         }
 
         var runSessions = await sessions.ListSessionsForRunAsync(id, cancellationToken).ConfigureAwait(false);
-        var status = ParseStatus(request?.Status, runSessions);
+        var reports = await results.ListReportsAsync([id], cancellationToken).ConfigureAwait(false);
+        var status = ParseStatus(request?.Status, runSessions, reports);
         if (run.Complete(status, request?.Summary, clock.GetUtcNow()))
         {
             await sessions.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return ToDto(run, runSessions);
+        return ToDto(run, runSessions, reports);
     }
 
-    private static TestRunStatus ParseStatus(string? raw, IReadOnlyList<BrowserSession> runSessions)
+    private static TestRunStatus ParseStatus(
+        string? raw, IReadOnlyList<BrowserSession> runSessions, IReadOnlyList<TestReport> reports)
     {
         if (!string.IsNullOrWhiteSpace(raw)
             && Enum.TryParse<TestRunStatus>(raw, ignoreCase: true, out var parsed)
@@ -92,12 +110,13 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
             return parsed;
         }
 
-        var hasFailure = runSessions.Any(s => s.State is SessionState.AllocationFailed
+        var hasFailure = reports.Any(r => r.Failed > 0) || runSessions.Any(s => s.State is SessionState.AllocationFailed
             or SessionState.StartupFailed or SessionState.ExecutionFailed or SessionState.TimedOut);
         return hasFailure ? TestRunStatus.Failed : TestRunStatus.Completed;
     }
 
-    private static TestRunDto ToDto(TestRun run, IReadOnlyList<BrowserSession> runSessions)
+    internal static TestRunDto ToDto(
+        TestRun run, IReadOnlyList<BrowserSession> runSessions, IReadOnlyList<TestReport>? reports = null)
     {
         var completed = runSessions.Count(s => s.State == SessionState.Completed);
         var failed = runSessions.Count(s => s.State is SessionState.AllocationFailed
@@ -118,6 +137,8 @@ public sealed class TestRunService(ISessionRepository sessions, INodeRepository 
             runSessions.Count,
             completed,
             failed,
-            active);
+            active,
+            run.ProjectId,
+            TestResultService.Total(reports));
     }
 }

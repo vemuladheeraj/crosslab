@@ -12,6 +12,7 @@ name: crosslab
 
 services:
   postgres:
+    security_opt: ["no-new-privileges:true"]
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: crosslab
@@ -28,6 +29,8 @@ services:
       retries: 20
 
   api:
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     build:
       context: .
       dockerfile: deploy/docker/api.Dockerfile
@@ -36,11 +39,17 @@ services:
       ConnectionStrings__CrossLab: Host=postgres;Port=5432;Database=crosslab;Username=crosslab;Password=${POSTGRES_PASSWORD:-crosslab}
       Database__MigrateOnStartup: "true"
       Nodes__RegistrationToken: ${CROSSLAB_REGISTRATION_TOKEN:-dev-registration-token-change-me}
+      # Creating the first account needs this token. Left empty, the API generates one and logs it once.
+      Auth__SetupToken: ${CROSSLAB_SETUP_TOKEN:-}
+      # Where invitation and password-reset links lead.
+      Auth__DashboardUrl: http://localhost:${CROSSLAB_DASHBOARD_PORT:-8080}/
       # Requests naming any other host are refused. This stops pages in a session browser (which can
       # reach the Docker host by IP) and DNS rebinding from calling the API.
       AllowedHosts: ${CROSSLAB_ALLOWED_HOSTS:-localhost;127.0.0.1;[::1];api}
       Sessions__PublicUrl: http://localhost:${CROSSLAB_API_PORT:-5080}/
       Artifacts__Directory: /var/lib/crosslab-artifacts
+      # Encrypts evidence files when set: id:base64 of 32 random bytes. See docs/deployment.md.
+      Artifacts__EncryptionKey: ${CROSSLAB_ARTIFACT_KEY:-}
     volumes:
       - artifacts:/var/lib/crosslab-artifacts
     ports:
@@ -50,6 +59,7 @@ services:
         condition: service_healthy
 
   dashboard:
+    security_opt: ["no-new-privileges:true"]
     build:
       context: .
       dockerfile: deploy/docker/dashboard.Dockerfile
@@ -59,6 +69,7 @@ services:
       - api
 
   node-agent:
+    security_opt: ["no-new-privileges:true"]
     build:
       context: .
       dockerfile: deploy/docker/node-agent.Dockerfile
@@ -68,13 +79,13 @@ services:
     environment:
       Agent__ControlPlaneUrl: http://api:8080/
       Agent__RegistrationToken: ${CROSSLAB_REGISTRATION_TOKEN:-dev-registration-token-change-me}
-      Agent__NodeName: docker-linux-agent
+      Agent__NodeName: ${CROSSLAB_NODE_NAME:-docker-linux-agent}
       Agent__Capabilities__0: container
       Agent__Runtime__Connectivity: Network
-      Agent__Gateway__ListenUrl: http://0.0.0.0:5090
-      Agent__Gateway__AdvertisedUrl: http://node-agent:5090
+      Agent__Gateway__ListenUrl: https://0.0.0.0:5090
+      Agent__Gateway__AdvertisedUrl: https://node-agent:5090
       # Session networks get no route out; browsers go through egress-proxy, which refuses private addresses.
-      Agent__Runtime__EgressProxyContainer: crosslab-egress-proxy
+      Agent__Runtime__EgressProxyContainer: ${CROSSLAB_EGRESS_NAME:-crosslab-egress-proxy}
     volumes:
       - agent-state:/var/lib/crosslab-agent
       - /var/run/docker.sock:/var/run/docker.sock
@@ -87,7 +98,7 @@ services:
       context: .
       dockerfile: deploy/docker/egress-proxy.Dockerfile
     # The agent attaches this container to session networks by name.
-    container_name: crosslab-egress-proxy
+    container_name: ${CROSSLAB_EGRESS_NAME:-crosslab-egress-proxy}
     restart: unless-stopped
     environment:
       # Private hosts that tests may reach, space separated, e.g. "host.docker.internal 192.168.1.20".
@@ -106,6 +117,9 @@ services:
     profiles: ["e2e"]
     environment:
       CROSSLAB_E2E_URL: http://api:8080/
+      # Either an API key with session and node scopes, or the setup token of a fresh stack.
+      CROSSLAB_E2E_API_KEY: ${CROSSLAB_E2E_API_KEY:-}
+      CROSSLAB_E2E_SETUP_TOKEN: ${CROSSLAB_SETUP_TOKEN:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

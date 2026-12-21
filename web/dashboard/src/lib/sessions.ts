@@ -47,17 +47,50 @@ export function formatDuration(from: string, to: string | null, now: Date = new 
   return `${Math.floor(total / 3600)}h ${pad(Math.floor((total % 3600) / 60))}m`
 }
 
+/** Pages without an argument besides the four originals. */
+export const SIMPLE_PAGES = [
+  'start',
+  'templates',
+  'diagnostics',
+  'api',
+  'nodes',
+  'devices',
+  'reservations',
+  'artifacts',
+  'projects',
+  'team',
+  'keys',
+  'audit',
+  'settings',
+  'organizations',
+] as const
+export type SimplePage = (typeof SIMPLE_PAGES)[number]
+
 export type Route =
-  | { page: 'overview' | 'environments' | 'sessions' | 'runs' }
+  | { page: 'overview' | 'environments' | 'sessions' | 'runs' | SimplePage }
   | { page: 'new'; environmentId?: string }
   | { page: 'session'; id: string }
   | { page: 'run'; id: string }
+  | { page: 'compare'; id: string; base: string }
 
 export function parseRoute(hash: string): Route {
-  const [page, argument] = hash.replace(/^#\/?/, '').split('/')
-  if (page === 'environments') return { page: 'environments' }
+  const [page, argument, verb, other] = hash.replace(/^#\/?/, '').split('/')
+  if (page === 'runs' && argument && verb === 'compare' && other) return { page: 'compare', id: argument, base: other }
+  if (page === 'environments' || page === 'browsers') return { page: 'environments' }
   if (page === 'new') return { page: 'new', environmentId: argument }
   if (page === 'sessions') return argument ? { page: 'session', id: argument } : { page: 'sessions' }
   if (page === 'runs') return argument ? { page: 'run', id: argument } : { page: 'runs' }
+  if (page && (SIMPLE_PAGES as readonly string[]).includes(page)) return { page: page as SimplePage }
   return { page: 'overview' }
+}
+
+/** What this person may do with the session now. The API checks the same; this keeps dead buttons off the page. */
+export function sessionControls(session: SessionDto) {
+  const live = session.canControl && isLive(session.state)
+  return {
+    screenshot: live && session.engine !== 'Playwright',
+    android: live && session.engine === 'Android',
+    browserView: live && session.engine === 'Selenium',
+    stop: session.canControl && canStop(session.state),
+  }
 }

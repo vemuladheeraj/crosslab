@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api } from '../api/client'
 import type { SessionDto } from '../api/types'
 import { formatRelative } from '../lib/format'
-import { canStop, formatDuration, sessionName, sessionTitle } from '../lib/sessions'
+import { sessionControls, formatDuration, sessionName, sessionTitle } from '../lib/sessions'
 import { StatusBadge } from './StatusBadge'
 import { ErrorBox } from './ui'
 
@@ -53,7 +53,7 @@ export function SessionsTable({ sessions }: { sessions: SessionDto[] }) {
               </td>
               <td className="hidden whitespace-nowrap sm:table-cell">{formatDuration(s.createdAt, s.endedAt)}</td>
               <td className="hidden text-right sm:table-cell">
-                {canStop(s.state) && (
+                {sessionControls(s).stop && (
                   <button type="button" className="link font-medium" onClick={() => stop(s.id)}>
                     Stop<span className="sr-only"> {sessionName(s)}</span>
                   </button>

@@ -16,6 +16,7 @@ Connects a standard `Appium.WebDriver` (`9.1.0`) `AndroidDriver` to a CrossLab-m
 
 ```powershell
 $env:CROSSLAB_URL = "http://127.0.0.1:5080"
+$env:CROSSLAB_API_KEY = "<a key with sessions:view, sessions:create and sessions:control>"
 $env:CROSSLAB_AVD = "crosslab_tv_val"
 $env:CROSSLAB_APK = ".\samples\android-demo-app\dist\crosslab-demo.apk"
 dotnet run --project samples/CrossLab.AppiumSample

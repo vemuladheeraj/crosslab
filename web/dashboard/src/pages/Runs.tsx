@@ -1,14 +1,32 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from '../api/client'
-import { ResultBar } from '../components/ResultBar'
+import type { TestRunDto } from '../api/types'
+import { ResultBar, TestCounts } from '../components/ResultBar'
 import { StatusBadge } from '../components/StatusBadge'
 import { Empty, ErrorBox, PageHeader, Polled, buttonClass, fieldClass, secondaryButtonClass } from '../components/ui'
 import { formatRelative } from '../lib/format'
 import { formatDuration } from '../lib/sessions'
+import { useAuth } from '../lib/auth'
 import { usePolling } from '../lib/usePolling'
 
+const PAGE = 50
+
 export function Runs() {
-  const runs = usePolling(api.runs, 4000)
+  const { can } = useAuth()
+  const [status, setStatus] = useState('')
+  const [branch, setBranch] = useState('')
+  const [search, setSearch] = useState('')
+  const filtered = Boolean(status || branch || search)
+  const fetcher = useCallback((signal: AbortSignal) => api.runs(signal, { status, branch: branch.trim(), search: search.trim() }), [status, branch, search])
+  const runs = usePolling(fetcher, 4000)
+  // Older runs, for the filters they were loaded with.
+  const [older, setOlder] = useState<{ key: string; runs: TestRunDto[]; end: boolean }>()
+  const key = JSON.stringify([status, branch, search])
+  const more = older?.key === key ? older : undefined
+  const loadMore = async (last: TestRunDto) => {
+    const page = await api.runs(undefined, { status, branch: branch.trim(), search: search.trim(), before: last.startedAt })
+    setOlder({ key, runs: [...(more?.runs ?? []), ...page], end: page.length < PAGE })
+  }
   const [creating, setCreating] = useState(false)
 
   return (
@@ -16,29 +34,50 @@ export function Runs() {
       <PageHeader
         title="Runs"
         actions={
-          !creating && (
+          !creating && can('runs:write') && (
             <button type="button" className={buttonClass} onClick={() => setCreating(true)}>
               New run
             </button>
           )
         }
       >
-        Sessions grouped by build, branch or test pass.
+        One execution of a test suite each, with its sessions and results.
       </PageHeader>
 
       {creating && <NewRunForm onCancel={() => setCreating(false)} />}
 
+      <div className="flex flex-wrap items-center gap-3">
+        <input className={`${fieldClass} w-56`} type="search" aria-label="Search name, commit or tag" placeholder="Name, commit or tag" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className={`${fieldClass} w-40`} aria-label="Branch" placeholder="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} />
+        <select className={`${fieldClass} w-40`} aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">Any status</option>
+          {['Running', 'Completed', 'Failed', 'Aborted'].map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </div>
+
       <Polled state={runs}>
-        {(data) =>
-          data.length === 0 ? (
-            <Empty title="No test runs yet">Group sessions into a test run to track CI and QA history.</Empty>
+        {(newest) => {
+          const data = [...newest, ...(more?.runs.filter((o) => !newest.some((n) => n.id === o.id)) ?? [])]
+          return data.length === 0 ? (
+            filtered ? (
+              <Empty title="No run matches these filters" />
+            ) : (
+              <Empty title="No test runs yet">
+                A run groups the sessions and results of one execution of your tests. Create one here, with{' '}
+                <code className="font-mono text-xs">crosslab runs create nightly</code>, or from your CI job.
+              </Empty>
+            )
           ) : (
+            <>
             <table className="data-table">
               <thead>
                 <tr>
                   <th>Run</th>
                   <th className="hidden sm:table-cell">Status</th>
-                  <th>Sessions</th>
+                  <th>Tests</th>
+                  <th className="hidden xl:table-cell">Sessions</th>
                   <th className="hidden lg:table-cell">Branch</th>
                   <th className="hidden md:table-cell">Started</th>
                   <th className="hidden md:table-cell">Duration</th>
@@ -57,7 +96,10 @@ export function Runs() {
                       <StatusBadge status={r.status} />
                     </td>
                     <td>
-                      <div className="w-28 sm:w-36">
+                      <TestCounts counts={r.results} />
+                    </td>
+                    <td className="hidden xl:table-cell">
+                      <div className="w-36">
                         <ResultBar run={r} />
                       </div>
                     </td>
@@ -73,8 +115,14 @@ export function Runs() {
                 ))}
               </tbody>
             </table>
+            {newest.length >= PAGE && !more?.end && (
+              <button type="button" className={secondaryButtonClass} onClick={() => void loadMore(data[data.length - 1]!)}>
+                Show older runs
+              </button>
+            )}
+            </>
           )
-        }
+        }}
       </Polled>
     </>
   )

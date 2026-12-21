@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeProblem } from '../api/client'
 import type { SessionDto, SessionState } from '../api/types'
-import { canStop, countSessions, formatDuration, parseRoute, reservedCpu, sessionName, sessionOutcome, sessionTitle } from './sessions'
+import { canStop, countSessions, formatDuration, parseRoute, reservedCpu, sessionControls, sessionName, sessionOutcome, sessionTitle } from './sessions'
 
 const session = (state: SessionState) => ({ state }) as SessionDto
 
@@ -18,6 +18,14 @@ describe('session helpers', () => {
     ['Running', 'open'],
   ])('outcome of %s is %s', (state, expected) => {
     expect(sessionOutcome(state)).toBe(expected)
+  })
+
+  it('offers controls only to people who can control the session', () => {
+    const live = { state: 'Running', engine: 'Android', canControl: true } as SessionDto
+    expect(sessionControls(live)).toEqual({ screenshot: true, android: true, browserView: false, stop: true })
+    expect(Object.values(sessionControls({ ...live, canControl: false }))).toEqual([false, false, false, false])
+    expect(sessionControls({ ...live, engine: 'Selenium' }).browserView).toBe(true)
+    expect(Object.values(sessionControls({ ...live, state: 'Completed' }))).toEqual([false, false, false, false])
   })
 
   it('counts reserved CPU for open sessions on one node', () => {
@@ -57,6 +65,8 @@ describe('session helpers', () => {
     expect(parseRoute('#/sessions/abc')).toEqual({ page: 'session', id: 'abc' })
     expect(parseRoute('#/new/chrome')).toEqual({ page: 'new', environmentId: 'chrome' })
     expect(parseRoute('#/runs')).toEqual({ page: 'runs' })
+    expect(parseRoute('#/start')).toEqual({ page: 'start' })
+    expect(parseRoute('#/runs/b/compare/a')).toEqual({ page: 'compare', id: 'b', base: 'a' })
     expect(parseRoute('#/runs/run-1')).toEqual({ page: 'run', id: 'run-1' })
   })
 

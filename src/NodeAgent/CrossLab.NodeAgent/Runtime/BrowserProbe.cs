@@ -18,7 +18,7 @@ public interface IBrowserProbe
         WaitUntilReadyAsync(endpoints, string.Empty, cancellationToken);
 
     /// <summary>Opens a browser window for manual testing, reusing one that already exists.</summary>
-    Task<string> OpenBrowserAsync(RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken);
+    Task<string> OpenBrowserAsync(RuntimeEndpoints endpoints, string runtimeSecret, SessionAssignment assignment, CancellationToken cancellationToken);
 }
 
 public sealed class BrowserProbe(HttpClient http, IOptions<RuntimeOptions> options) : IBrowserProbe
@@ -85,9 +85,11 @@ public sealed class BrowserProbe(HttpClient http, IOptions<RuntimeOptions> optio
     }
 
     public async Task<string> OpenBrowserAsync(
-        RuntimeEndpoints endpoints, string runtimeSecret, string browser, CancellationToken cancellationToken)
+        RuntimeEndpoints endpoints, string runtimeSecret, SessionAssignment assignment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentNullException.ThrowIfNull(assignment);
+        var browser = assignment.Browser;
         var status = await TryGetStatusAsync(endpoints, runtimeSecret, cancellationToken).ConfigureAwait(false);
         if (status is not null && ExistingSession(status) is { } existing)
         {
@@ -97,15 +99,22 @@ public sealed class BrowserProbe(HttpClient http, IOptions<RuntimeOptions> optio
         var driverBrowser = string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase)
             ? "MicrosoftEdge"
             : browser;
-        var alwaysMatch = new JsonObject { ["browserName"] = driverBrowser };
+        // Files a tester downloads are kept as evidence.
+        var alwaysMatch = new JsonObject { ["browserName"] = driverBrowser, ["se:downloadsEnabled"] = true };
+        var logs = new JsonObject { ["browser"] = "ALL" };
+        if (assignment.CaptureNetwork)
+        {
+            logs["performance"] = "ALL";
+        }
+
         if (browser == "chrome")
         {
-            alwaysMatch["goog:loggingPrefs"] = new JsonObject { ["browser"] = "ALL" };
+            alwaysMatch["goog:loggingPrefs"] = logs;
             alwaysMatch["goog:chromeOptions"] = new JsonObject { ["args"] = new JsonArray("--start-maximized") };
         }
         else if (string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase))
         {
-            alwaysMatch["goog:loggingPrefs"] = new JsonObject { ["browser"] = "ALL" };
+            alwaysMatch["ms:loggingPrefs"] = logs;
             alwaysMatch["ms:edgeOptions"] = new JsonObject { ["args"] = new JsonArray("--start-maximized") };
         }
 
@@ -117,8 +126,27 @@ public sealed class BrowserProbe(HttpClient http, IOptions<RuntimeOptions> optio
         using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var reply = await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken).ConfigureAwait(false);
-        return reply?["value"]?["sessionId"]?.GetValue<string>()
+        var driver = reply?["value"]?["sessionId"]?.GetValue<string>()
             ?? throw new InvalidOperationException("The browser did not return a WebDriver session.");
+        if (NetworkProfiles.Find(assignment.NetworkProfile) is { } profile)
+        {
+            await SetNetworkAsync(endpoints, runtimeSecret, driver, profile, cancellationToken).ConfigureAwait(false);
+        }
+
+        return driver;
+    }
+
+    private async Task SetNetworkAsync(
+        RuntimeEndpoints endpoints, string runtimeSecret, string driver, NetworkProfile profile, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, new Uri(endpoints.WebDriver, $"session/{Uri.EscapeDataString(driver)}/chromium/network_conditions"))
+        {
+            Content = JsonContent.Create(new { network_conditions = profile.ToChromiumConditions() }),
+        };
+        request.Headers.Authorization = RouterAuthorization(runtimeSecret);
+        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
     }
 
     private static string? ExistingSession(JsonNode status) =>

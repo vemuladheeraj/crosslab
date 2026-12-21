@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { api } from '../api/client'
 import { SessionsTable } from '../components/SessionsTable'
 import { Empty, PageHeader, Polled, buttonClass, fieldClass } from '../components/ui'
+import { useAuth } from '../lib/auth'
 import { browserName, humanize } from '../lib/labels'
 import { usePolling } from '../lib/usePolling'
 
@@ -21,6 +22,7 @@ const states = [
 ]
 
 export function Sessions() {
+  const { can } = useAuth()
   const [state, setState] = useState('')
   const [engine, setEngine] = useState('')
   const [browser, setBrowser] = useState('')
@@ -48,9 +50,11 @@ export function Sessions() {
       <PageHeader
         title="Sessions"
         actions={
-          <a className={buttonClass} href="#/new">
-            New session
-          </a>
+          can('sessions:create') && (
+            <a className={buttonClass} href="#/new">
+              New session
+            </a>
+          )
         }
       >
         Browsers and devices started on your nodes, newest first.

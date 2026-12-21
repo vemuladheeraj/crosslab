@@ -1,0 +1,36 @@
+name: Installation problem
+description: CrossLab does not install, start or upgrade
+labels: [installation]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste passwords, API keys, session addresses, `.env` or files from `deploy/secrets/`.** Issues are public."
+  - type: textarea
+    id: command
+    attributes:
+      label: What did you run?
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did it print?
+      description: Include the output of `crosslab doctor` if the command is installed.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `crosslab version`, or the commit
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system and Docker version of the server, and of the node if it is another computer
+    validations:
+      required: true

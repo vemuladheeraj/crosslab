@@ -48,6 +48,9 @@ public sealed record SessionAssignment(
     string? RuntimeSecret,
     string Engine = "Selenium",
     bool RecordVideo = false,
-    string? AvdName = null);
+    string? AvdName = null,
+    bool CaptureNetwork = false,
+    string? NetworkProfile = null,
+    SessionSettings? Settings = null);
 
 public sealed record NodeSyncResponse(IReadOnlyList<SessionAssignment> Sessions, int SyncIntervalSeconds);

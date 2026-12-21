@@ -1,12 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
+    <!-- Minimal Linux systems and CI images have no ICU libraries, without which a program would not even start. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
     <UserSecretsId>crosslab-node-agent</UserSecretsId>
+    <!-- Only for the marshalling code generated for two Windows system calls in HostUsage. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\ControlPlane\CrossLab.Contracts\CrossLab.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="Yarp.ReverseProxy" />
   </ItemGroup>
   <ItemGroup>

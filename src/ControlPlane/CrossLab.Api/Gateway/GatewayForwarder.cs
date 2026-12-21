@@ -1,34 +1,24 @@
-using System.Diagnostics;
-using System.Net;
 using CrossLab.Application.Abstractions;
 using CrossLab.Contracts.Sessions;
+using CrossLab.Infrastructure.Gateway;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace CrossLab.Api.Gateway;
 
 /// <summary>Streams HTTP and WebSocket traffic to a node gateway.</summary>
-internal sealed class GatewayForwarder(IHttpForwarder forwarder) : IDisposable
+internal sealed class GatewayForwarder(IHttpForwarder forwarder, NodeConnections connections)
 {
-    private readonly HttpMessageInvoker _client = new(new SocketsHttpHandler
-    {
-        UseProxy = false,
-        AllowAutoRedirect = false,
-        AutomaticDecompression = DecompressionMethods.None,
-        UseCookies = false,
-        ActivityHeadersPropagator = new ReverseProxyPropagator(DistributedContextPropagator.Current),
-        ConnectTimeout = TimeSpan.FromSeconds(10),
-    });
-
     // Page loads and script executions may legitimately take minutes.
     private static readonly ForwarderRequestConfig RequestConfig = new() { ActivityTimeout = TimeSpan.FromMinutes(6) };
 
     /// <param name="path">Path relative to the gateway root.</param>
     public async Task ForwardAsync(HttpContext context, GatewayTarget target, string path)
     {
+        using var client = connections.InvokerFor(target);
         var error = await forwarder.SendAsync(
             context,
             target.GatewayUrl.AbsoluteUri,
-            _client,
+            client,
             RequestConfig,
             new Transformer(Destination(target, path), target.RuntimeSecret)).ConfigureAwait(false);
 
@@ -40,8 +30,6 @@ internal sealed class GatewayForwarder(IHttpForwarder forwarder) : IDisposable
 
     public static Uri Destination(GatewayTarget target, string path) =>
         new(new Uri(target.GatewayUrl.AbsoluteUri.TrimEnd('/') + "/"), path);
-
-    public void Dispose() => _client.Dispose();
 
     private sealed class Transformer(Uri destination, string sessionKey) : HttpTransformer
     {

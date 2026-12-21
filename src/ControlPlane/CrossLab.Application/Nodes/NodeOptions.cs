@@ -7,12 +7,23 @@ public sealed class NodeOptions
     public const string SectionName = "Nodes";
 
     /// <summary>
-    /// Shared secret a node agent must present to register. Set it via configuration
-    /// (environment variable <c>Nodes__RegistrationToken</c> or user secrets); never commit a real value.
+    /// Shared secret that lets any agent join the default organization. Optional: leave it empty to allow only
+    /// single-use pairing codes. Set it via configuration (environment variable <c>Nodes__RegistrationToken</c>
+    /// or user secrets); never commit a real value.
     /// </summary>
-    [Required(AllowEmptyStrings = false)]
-    [MinLength(16)]
     public string RegistrationToken { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Refuses to send session traffic to a node over plain HTTP. Such a node stays visible but gets no work.
+    /// </summary>
+    public bool RequireTls { get; set; }
+
+    [Range(1, 1440)]
+    public int PairingCodeMinutes { get; set; } = 30;
+
+    /// <summary>A node is asked to replace its secret when it is this old.</summary>
+    [Range(1, 3650)]
+    public int SecretRotationDays { get; set; } = 30;
 
     [Range(5, 300)]
     public int HeartbeatIntervalSeconds { get; set; } = 15;

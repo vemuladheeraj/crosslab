@@ -15,22 +15,22 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
     public Task<BrowserSession?> FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.Sessions.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
-    public async Task<IReadOnlyList<BrowserSession>> ListAsync(int limit, CancellationToken cancellationToken) =>
-        await db.Sessions.AsNoTracking()
-            .OrderByDescending(s => s.CreatedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
     public async Task<IReadOnlyList<BrowserSession>> ListFilteredAsync(
         SessionState? state,
         string? browser,
         SessionEngine? engine,
         Guid? testRunId,
+        Guid? projectId,
         int limit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTimeOffset? before = null)
     {
         var query = db.Sessions.AsNoTracking().AsQueryable();
+        if (before is { } cursor)
+        {
+            query = query.Where(s => s.CreatedAt < cursor);
+        }
+
         if (state is { } st)
         {
             query = query.Where(s => s.State == st);
@@ -52,6 +52,11 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
             query = query.Where(s => s.TestRunId == runId);
         }
 
+        if (projectId is { } project)
+        {
+            query = query.Where(s => s.ProjectId == project);
+        }
+
         return await query
             .OrderByDescending(s => s.CreatedAt)
             .Take(limit)
@@ -66,17 +71,89 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
+    public Task<int> CountQueuedAsync(Guid organizationId, CancellationToken cancellationToken) =>
+        db.Sessions.IgnoreQueryFilters().CountAsync(
+            s => s.OrganizationId == organizationId && !s.IsWarm
+                && (s.State == SessionState.Queued || s.State == SessionState.Requested),
+            cancellationToken);
+
+    public async Task<IReadOnlyList<NodeLoad>> ListNodeLoadAsync(IReadOnlyCollection<Guid> nodeIds, CancellationToken cancellationToken)
+    {
+        var held = await db.Sessions.IgnoreQueryFilters()
+            .Where(s => s.NodeId != null && nodeIds.Contains(s.NodeId.Value)
+                && (ActiveStates.Contains(s.State) || s.Cleanup == CleanupState.Pending))
+            .Select(s => new { NodeId = s.NodeId!.Value, s.CpuLimit, s.MemoryMb })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return held.GroupBy(h => h.NodeId)
+            .Select(g => new NodeLoad(g.Key, g.Count(), g.Sum(h => h.CpuLimit), g.Sum(h => (long)h.MemoryMb)))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<BrowserSession>> ListHeldOnNodeAsync(Guid nodeId, CancellationToken cancellationToken) =>
+        await db.Sessions.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.NodeId == nodeId && ActiveStates.Contains(s.State))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public Task<BrowserSession?> FindReadyWarmAsync(Guid organizationId, string environmentId, CancellationToken cancellationToken) =>
+        db.Sessions.IgnoreQueryFilters()
+            .Where(s => s.OrganizationId == organizationId && s.IsWarm && s.State == SessionState.Ready && s.EnvironmentId == environmentId)
+            .OrderBy(s => s.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public Task<bool> HasRecentWarmFailureAsync(Guid organizationId, DateTimeOffset since, CancellationToken cancellationToken) =>
+        db.Sessions.AnyAsync(
+            s => s.OrganizationId == organizationId && s.IsWarm && s.EndedAt >= since
+                && (s.State == SessionState.AllocationFailed || s.State == SessionState.StartupFailed || s.State == SessionState.ExecutionFailed),
+            cancellationToken);
+
+    public async Task<SessionStatistics> GetStatisticsAsync(DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        var open = await db.Sessions.Where(s => ActiveStates.Contains(s.State))
+            .GroupBy(s => s.State).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken).ConfigureAwait(false);
+        var finished = await db.Sessions.Where(s => s.EndedAt >= since && !s.IsWarm)
+            .GroupBy(s => s.State).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken).ConfigureAwait(false);
+        var started = await db.Sessions.Where(s => s.ReadyAt >= since && s.ReadyAt > s.CreatedAt)
+            .OrderByDescending(s => s.ReadyAt).Take(1000)
+            .Select(s => new { s.CreatedAt, ReadyAt = s.ReadyAt!.Value })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var oldest = await db.Sessions.Where(s => s.State == SessionState.Queued)
+            .OrderBy(s => s.StateChangedAt).Select(s => (DateTimeOffset?)s.StateChangedAt)
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var runs = await db.TestRuns.CountAsync(r => r.Status == TestRunStatus.Running, cancellationToken).ConfigureAwait(false);
+        return new SessionStatistics(open, finished, started.Select(s => (s.ReadyAt - s.CreatedAt).TotalSeconds).ToList(), oldest, runs);
+    }
+
+    public async Task<IReadOnlyList<BrowserSession>> ListFinishedBeforeAsync(
+        DateTimeOffset cutoff, int limit, CancellationToken cancellationToken) =>
+        await db.Sessions
+            .Where(s => s.EndedAt < cutoff && s.Cleanup != CleanupState.Pending)
+            .OrderBy(s => s.EndedAt)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public void Remove(BrowserSession session) => db.Sessions.Remove(session);
+
+    public async Task<int> RemoveEmptyTestRunsAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)
+    {
+        var old = await db.TestRuns
+            .Where(r => r.EndedAt < cutoff && !db.Sessions.Any(s => s.TestRunId == r.Id))
+            .OrderBy(r => r.Id)
+            .Take(500)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        db.TestRuns.RemoveRange(old);
+        return old.Count;
+    }
+
     public void AddTestRun(TestRun run) => db.TestRuns.Add(run);
 
     public Task<TestRun?> FindTestRunAsync(Guid id, CancellationToken cancellationToken) =>
         db.TestRuns.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
-
-    public async Task<IReadOnlyList<TestRun>> ListTestRunsAsync(int limit, CancellationToken cancellationToken) =>
-        await db.TestRuns.AsNoTracking()
-            .OrderByDescending(r => r.StartedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
 
     public async Task<IReadOnlyList<BrowserSession>> ListSessionsForRunAsync(Guid testRunId, CancellationToken cancellationToken) =>
         await db.Sessions.AsNoTracking()
@@ -116,9 +193,27 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
         db.SessionArtifacts.AsNoTracking()
             .FirstOrDefaultAsync(a => a.SessionId == sessionId && a.Id == artifactId, cancellationToken);
 
-    public async Task<IReadOnlyList<SessionArtifact>> ListArtifactsOlderThanAsync(DateTimeOffset cutoff, CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<(SessionArtifact Artifact, BrowserSession Session)>> ListRecentArtifactsAsync(
+        ArtifactKind? kind, Guid? projectId, DateTimeOffset? before, int limit, CancellationToken cancellationToken)
+    {
+        // The join applies the session filter, so only visible sessions contribute.
+        var rows = await db.SessionArtifacts.AsNoTracking()
+            .Where(a => (kind == null || a.Kind == kind) && (before == null || a.CreatedAt < before))
+            .Join(
+                db.Sessions.AsNoTracking().Where(s => projectId == null || s.ProjectId == projectId),
+                a => a.SessionId, s => s.Id, (a, s) => new { a, s })
+            .OrderByDescending(r => r.a.CreatedAt)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Select(r => (r.a, r.s)).ToList();
+    }
+
+    public async Task<IReadOnlyList<SessionArtifact>> ListArtifactsOlderThanAsync(
+        Guid? organizationId, DateTimeOffset cutoff, CancellationToken cancellationToken) =>
         await db.SessionArtifacts
-            .Where(a => a.CreatedAt < cutoff)
+            .Where(a => a.CreatedAt < cutoff
+                && (organizationId == null || db.Sessions.Any(s => s.Id == a.SessionId && s.OrganizationId == organizationId)))
             .OrderBy(a => a.CreatedAt)
             .Take(500)
             .ToListAsync(cancellationToken)
@@ -126,17 +221,7 @@ internal sealed class SessionRepository(CrossLabDbContext db) : ISessionReposito
 
     public void RemoveArtifact(SessionArtifact artifact) => db.SessionArtifacts.Remove(artifact);
 
-    public async Task SaveChangesAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbUpdateConcurrencyException ex)
-        {
-            throw new ConcurrencyConflictException("The session was changed by another request.", ex);
-        }
-    }
+    public Task SaveChangesAsync(CancellationToken cancellationToken) => db.SaveAsync(cancellationToken);
 
     public void Reset() => db.ChangeTracker.Clear();
 }

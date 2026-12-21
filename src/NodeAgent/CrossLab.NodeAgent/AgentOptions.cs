@@ -10,8 +10,10 @@ public sealed class AgentOptions
     [Required]
     public Uri? ControlPlaneUrl { get; set; }
 
-    /// <summary>Shared registration token configured on the control plane (<c>Nodes:RegistrationToken</c>).</summary>
-    [Required(AllowEmptyStrings = false)]
+    /// <summary>
+    /// A pairing code from the dashboard, or the shared token of the control plane (<c>Nodes:RegistrationToken</c>).
+    /// Needed only to join: afterwards the node has its own secret and this may be removed.
+    /// </summary>
     public string RegistrationToken { get; set; } = string.Empty;
 
     /// <summary>Display name of this node. Defaults to the machine name.</summary>

@@ -1,3 +1,4 @@
+using CrossLab.Domain.Identity;
 using CrossLab.Domain.Sessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -11,6 +12,25 @@ internal sealed class BrowserSessionConfiguration : IEntityTypeConfiguration<Bro
         builder.ToTable("browser_sessions");
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(s => s.OrganizationId).HasColumnName("organization_id").HasDefaultValue(Organization.DefaultId);
+        // No database default: a warm session has no project, and a default would silently give it one.
+        builder.Property(s => s.ProjectId).HasColumnName("project_id");
+        builder.Property(s => s.OwnerUserId).HasColumnName("owner_user_id");
+        builder.Property(s => s.ApiKeyId).HasColumnName("api_key_id");
+        builder.Property(s => s.IsWarm).HasColumnName("is_warm").HasDefaultValue(false);
+        builder.Property(s => s.CaptureNetwork).HasColumnName("capture_network").HasDefaultValue(false);
+        builder.Property(s => s.NetworkProfile).HasColumnName("network_profile").HasMaxLength(32);
+        builder.Property(s => s.Settings).HasColumnName("settings").HasColumnType("jsonb")
+            .HasConversion(RuntimeSettingsJson.Converter, RuntimeSettingsJson.Comparer);
+        builder.Property(s => s.Template).HasColumnName("template").HasMaxLength(80);
+        builder.Property(s => s.AgentVersion).HasColumnName("agent_version").HasMaxLength(64);
+        builder.Property(s => s.NodeSystem).HasColumnName("node_system").HasMaxLength(160);
+        builder.Property(s => s.AllocatedAt).HasColumnName("allocated_at");
+        builder.Property(s => s.StartAttempts).HasColumnName("start_attempts").HasDefaultValue(0);
+        builder.HasIndex(s => new { s.OrganizationId, s.CreatedAt });
+        builder.HasIndex(s => s.ProjectId);
+        builder.HasOne<Organization>().WithMany().HasForeignKey(s => s.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Project>().WithMany().HasForeignKey(s => s.ProjectId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(s => s.EnvironmentId).HasColumnName("environment_id").HasMaxLength(64).IsRequired();
         builder.Property(s => s.Browser).HasColumnName("browser").HasMaxLength(32).IsRequired();
         builder.Property(s => s.BrowserVersion).HasColumnName("browser_version").HasMaxLength(64).IsRequired();
@@ -58,6 +78,12 @@ internal sealed class TestRunConfiguration : IEntityTypeConfiguration<TestRun>
         builder.ToTable("test_runs");
         builder.HasKey(r => r.Id);
         builder.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(r => r.OrganizationId).HasColumnName("organization_id").HasDefaultValue(Organization.DefaultId);
+        builder.Property(r => r.ProjectId).HasColumnName("project_id").HasDefaultValue(Project.DefaultId);
+        builder.Property(r => r.OwnerUserId).HasColumnName("owner_user_id");
+        builder.HasIndex(r => new { r.OrganizationId, r.StartedAt });
+        builder.HasOne<Organization>().WithMany().HasForeignKey(r => r.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Project>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Restrict);
         builder.Property(r => r.Name).HasColumnName("name").HasMaxLength(TestRun.MaxNameLength).IsRequired();
         builder.Property(r => r.Branch).HasColumnName("branch").HasMaxLength(TestRun.MaxBranchLength);
         builder.Property(r => r.CommitSha).HasColumnName("commit_sha").HasMaxLength(TestRun.MaxCommitLength);

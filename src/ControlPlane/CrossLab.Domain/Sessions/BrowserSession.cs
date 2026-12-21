@@ -16,12 +16,15 @@ public sealed class BrowserSession
     /// <summary>Environment id and browser name of Android sessions.</summary>
     public const string AndroidEnvironmentId = "android";
 
+    /// <summary>How often a session that never became ready is moved to another node after losing its node.</summary>
+    public const int MaxStartAttempts = 3;
+
     private static readonly Dictionary<SessionState, SessionState[]> Transitions = new()
     {
         [SessionState.Requested] = [SessionState.Queued, SessionState.Cancelled],
         [SessionState.Queued] = [SessionState.Allocating, SessionState.AllocationFailed, SessionState.Cancelled, SessionState.TimedOut],
-        [SessionState.Allocating] = [SessionState.Starting, SessionState.AllocationFailed, SessionState.StartupFailed, SessionState.Cancelled, SessionState.TimedOut],
-        [SessionState.Starting] = [SessionState.Ready, SessionState.StartupFailed, SessionState.Cancelled, SessionState.TimedOut],
+        [SessionState.Allocating] = [SessionState.Starting, SessionState.Queued, SessionState.AllocationFailed, SessionState.StartupFailed, SessionState.Cancelled, SessionState.TimedOut],
+        [SessionState.Starting] = [SessionState.Ready, SessionState.Queued, SessionState.StartupFailed, SessionState.Cancelled, SessionState.TimedOut],
         [SessionState.Ready] = [SessionState.Running, SessionState.Stopping, SessionState.ExecutionFailed, SessionState.TimedOut],
         [SessionState.Running] = [SessionState.Stopping, SessionState.ExecutionFailed, SessionState.TimedOut],
         [SessionState.Stopping] = [SessionState.CollectingEvidence, SessionState.ExecutionFailed],
@@ -40,6 +43,19 @@ public sealed class BrowserSession
 
     public Guid Id { get; private set; }
 
+    public Guid OrganizationId { get; private set; } = Identity.Organization.DefaultId;
+
+    /// <summary>Null only while a warm session waits to be claimed.</summary>
+    public Guid? ProjectId { get; private set; } = Identity.Project.DefaultId;
+
+    /// <summary>The member who started the session, directly or through an API key. Null for sessions from before accounts existed.</summary>
+    public Guid? OwnerUserId { get; private set; }
+
+    public Guid? ApiKeyId { get; private set; }
+
+    /// <summary>Started in advance and not yet used by anybody.</summary>
+    public bool IsWarm { get; private set; }
+
     public string EnvironmentId { get; private set; }
 
     public string Browser { get; private set; }
@@ -54,6 +70,23 @@ public sealed class BrowserSession
 
     public bool RecordVideo { get; private set; }
 
+    /// <summary>Keep metadata of the browser's network requests as evidence.</summary>
+    public bool CaptureNetwork { get; private set; }
+
+    /// <summary>Simulated connection, e.g. "slow-3g"; null for the real one.</summary>
+    public string? NetworkProfile { get; private set; }
+
+    /// <summary>Screen, locale, time zone and variables; null for the image's own.</summary>
+    public RuntimeSettings? Settings { get; private set; }
+
+    /// <summary>The template it was started from, e.g. "checkout@3".</summary>
+    public string? Template { get; private set; }
+
+    /// <summary>The agent that last started it, kept because the node may be updated or removed later.</summary>
+    public string? AgentVersion { get; private set; }
+
+    public string? NodeSystem { get; private set; }
+
     public Guid? TestRunId { get; private set; }
 
     public string? TestName { get; private set; }
@@ -65,6 +98,10 @@ public sealed class BrowserSession
     public CleanupState Cleanup { get; private set; }
 
     public Guid? NodeId { get; private set; }
+
+    public DateTimeOffset? AllocatedAt { get; private set; }
+
+    public int StartAttempts { get; private set; }
 
     public double CpuLimit { get; private set; }
 
@@ -144,12 +181,6 @@ public sealed class BrowserSession
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(memoryMb);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutMinutes);
 
-        var trimmedTestName = string.IsNullOrWhiteSpace(testName) ? null : testName.Trim();
-        if (trimmedTestName is { Length: > MaxTestNameLength })
-        {
-            trimmedTestName = trimmedTestName[..MaxTestNameLength];
-        }
-
         return new BrowserSession
         {
             // Version 4: fully random, so ids cannot be guessed from creation time.
@@ -162,7 +193,7 @@ public sealed class BrowserSession
             Engine = engine,
             RecordVideo = recordVideo,
             TestRunId = testRunId,
-            TestName = trimmedTestName,
+            TestName = ClipTestName(testName),
             Tags = TestRun.NormalizeTags(tags),
             State = SessionState.Requested,
             CpuLimit = cpuLimit,
@@ -199,6 +230,96 @@ public sealed class BrowserSession
         session.Image = string.Empty;
         session.AvdName = avdName;
         return session;
+    }
+
+    public BrowserSession OwnedBy(Guid organizationId, Guid? projectId, Guid? ownerUserId, Guid? apiKeyId)
+    {
+        OrganizationId = organizationId;
+        ProjectId = projectId;
+        OwnerUserId = ownerUserId;
+        ApiKeyId = apiKeyId;
+        return this;
+    }
+
+    public BrowserSession WithDiagnostics(bool captureNetwork, string? networkProfile)
+    {
+        CaptureNetwork = captureNetwork;
+        NetworkProfile = networkProfile;
+        return this;
+    }
+
+    public BrowserSession WithSettings(RuntimeSettings? settings, string? template)
+    {
+        Settings = settings;
+        Template = template;
+        return this;
+    }
+
+    /// <summary>Notes what will run it, for comparing sessions later.</summary>
+    public void RecordNode(string agentVersion, string nodeSystem)
+    {
+        AgentVersion = Clip(agentVersion, 64);
+        NodeSystem = Clip(nodeSystem, 160);
+    }
+
+    private static string Clip(string value, int length) => value.Length <= length ? value : value[..length];
+
+    /// <summary>Marks a session that is started ahead of demand and belongs to no project yet.</summary>
+    public BrowserSession AsWarm(Guid organizationId)
+    {
+        IsWarm = true;
+        return OwnedBy(organizationId, null, null, null);
+    }
+
+    /// <summary>
+    /// Hands a ready warm session to its first and only user. The runtime was never used before, and the
+    /// new access token replaces one that was never given out.
+    /// </summary>
+    public void Claim(
+        Guid projectId, Guid? ownerUserId, Guid? apiKeyId, string accessTokenHash, int timeoutMinutes,
+        Guid? testRunId, string? testName, IEnumerable<string>? tags, DateTimeOffset now)
+    {
+        if (!IsWarm || State != SessionState.Ready)
+        {
+            throw new InvalidOperationException("Only a ready warm session can be claimed.");
+        }
+
+        IsWarm = false;
+        OwnedBy(OrganizationId, projectId, ownerUserId, apiKeyId);
+        AccessTokenHash = accessTokenHash;
+        TimeoutMinutes = timeoutMinutes;
+        TestRunId = testRunId;
+        TestName = ClipTestName(testName);
+        Tags = TestRun.NormalizeTags(tags);
+        CreatedAt = now;
+        ExpiresAt = now.AddMinutes(timeoutMinutes);
+        ReadyAt = now;
+        Version++;
+    }
+
+    /// <summary>
+    /// The node was lost before anybody could use the session, so it goes back to the queue. The old node
+    /// removes its leftovers when it returns, because the session is no longer assigned to it. The runtime
+    /// secret stays the same: if that node gets the session again it may still hold a container using it.
+    /// </summary>
+    /// <returns><c>false</c> if it was already tried too often.</returns>
+    public bool TryRequeue(DateTimeOffset now)
+    {
+        if (State is not (SessionState.Allocating or SessionState.Starting) || StartAttempts >= MaxStartAttempts)
+        {
+            return false;
+        }
+
+        MoveTo(SessionState.Queued, now);
+        NodeId = null;
+        AllocatedAt = null;
+        Cleanup = CleanupState.NotRequired;
+        EmulatorInstanceId = null;
+        AdbSerial = null;
+        AppiumSessionId = null;
+        AppiumState = null;
+        SystemPort = null;
+        return true;
     }
 
     /// <summary>Records which emulator the node assigned. Only meaningful for a running Android session.</summary>
@@ -261,6 +382,8 @@ public sealed class BrowserSession
     {
         MoveTo(SessionState.Allocating, now);
         NodeId = nodeId;
+        AllocatedAt = now;
+        StartAttempts++;
         Cleanup = CleanupState.Pending;
     }
 
@@ -326,6 +449,12 @@ public sealed class BrowserSession
             Cleanup = CleanupState.Done;
             Version++;
         }
+    }
+
+    private static string? ClipTestName(string? name)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        return trimmed is { Length: > MaxTestNameLength } ? trimmed[..MaxTestNameLength] : trimmed;
     }
 
     private void MoveTo(SessionState next, DateTimeOffset now)

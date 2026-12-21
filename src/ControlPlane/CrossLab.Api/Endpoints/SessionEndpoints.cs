@@ -1,9 +1,14 @@
+using CrossLab.Api.Access;
 using CrossLab.Api.Gateway;
+using CrossLab.Application;
+using CrossLab.Application.Abstractions;
 using CrossLab.Application.Nodes;
 using CrossLab.Application.Sessions;
 using CrossLab.Contracts;
 using CrossLab.Contracts.Sessions;
+using CrossLab.Domain.Identity;
 using CrossLab.Domain.Sessions;
+using CrossLab.Infrastructure.Gateway;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -16,29 +21,36 @@ internal static class SessionEndpoints
     {
         app.MapGet(ApiRoutes.Environments, async (SessionService sessions, CancellationToken ct) =>
                 TypedResults.Ok(await sessions.ListEnvironmentsAsync(ct)))
-            .WithName("ListEnvironments")
+            .WithName("ListEnvironments").Require(Permissions.SessionsView)
             .WithTags("Environments");
 
         var group = app.MapGroup(ApiRoutes.Sessions).WithTags("Sessions");
-        group.MapGet("/", ListAsync).WithName("ListSessions");
-        group.MapPost("/", CreateAsync).WithName("CreateSession");
-        group.MapGet("/{id:guid}", GetAsync).WithName("GetSession");
-        group.MapPost("/{id:guid}/stop", StopAsync).WithName("StopSession");
-        group.MapGet("/{id:guid}/events", ListEventsAsync).WithName("ListSessionEvents");
-        group.MapGet("/{id:guid}/artifacts", ListArtifactsAsync).WithName("ListSessionArtifacts");
+        group.MapGet("/", ListAsync).WithName("ListSessions").Require(Permissions.SessionsView);
+        group.MapPost("/", CreateAsync).WithName("CreateSession").Require(Permissions.SessionsCreate)
+            .Produces<CreateSessionResponse>(StatusCodes.Status201Created);
+        group.MapGet("/{id:guid}", GetAsync).WithName("GetSession").Require(Permissions.SessionsView);
+        group.MapPut("/{id:guid}/network", SetNetworkAsync).WithName("SetSessionNetwork").Require(Permissions.SessionsControl)
+            .Produces<SessionDto>();
+        group.MapPost("/{id:guid}/stop", StopAsync).WithName("StopSession").Require(Permissions.SessionsControl);
+        group.MapGet("/{id:guid}/events", ListEventsAsync).WithName("ListSessionEvents").Require(Permissions.SessionsView);
+        group.MapGet("/{id:guid}/artifacts", ListArtifactsAsync).WithName("ListSessionArtifacts").Require(Permissions.SessionsView);
         group.MapPost("/{id:guid}/artifacts", UploadClientArtifactAsync)
-            .WithName("UploadSessionArtifact")
+            .WithName("UploadSessionArtifact").Require(Permissions.SessionsControl)
+            .Accepts<Stream>("application/octet-stream", "*/*").Produces<ArtifactDto>()
             .WithMetadata(new RequestSizeLimitAttribute(500L * 1024 * 1024));
-        group.MapGet("/{id:guid}/artifacts/{artifactId:guid}", DownloadArtifactAsync).WithName("DownloadSessionArtifact");
-        group.MapPost("/{id:guid}/screenshots", CaptureScreenshotAsync).WithName("CaptureScreenshot");
-        group.MapGet("/{id:guid}/connection", ConnectAsync).WithName("GetSessionConnection");
-        group.MapGet("/{id:guid}/viewer", ViewAsync).ExcludeFromDescription();
+        group.MapGet("/{id:guid}/artifacts/{artifactId:guid}", DownloadArtifactAsync).WithName("DownloadSessionArtifact").Require(Permissions.SessionsView)
+            .Produces<Stream>(StatusCodes.Status200OK, "application/octet-stream");
+        group.MapPost("/{id:guid}/screenshots", CaptureScreenshotAsync).WithName("CaptureScreenshot").Require(Permissions.SessionsControl)
+            .Produces<ArtifactDto>();
+        group.MapGet("/{id:guid}/connection", ConnectAsync).WithName("GetSessionConnection").Require(Permissions.SessionsControl)
+            .Produces<SessionConnectionDto>();
+        group.MapGet("/{id:guid}/viewer", ViewAsync).ExcludeFromDescription().Allow(AccessKind.OwnSecret);
 
         app.MapPost($"{ApiRoutes.Nodes}/{{id:guid}}/sessions/sync", SyncAsync)
-            .WithName("SyncNodeSessions")
+            .WithName("SyncNodeSessions").Allow(AccessKind.OwnSecret)
             .WithTags("Nodes");
         app.MapPost($"{ApiRoutes.Nodes}/{{id:guid}}/sessions/{{sessionId:guid}}/artifacts", UploadNodeArtifactAsync)
-            .WithName("UploadNodeSessionArtifact")
+            .WithName("UploadNodeSessionArtifact").Allow(AccessKind.OwnSecret)
             .WithTags("Nodes")
             .WithMetadata(new RequestSizeLimitAttribute(500L * 1024 * 1024));
 
@@ -52,18 +64,18 @@ internal static class SessionEndpoints
         string? engine = null,
         Guid? testRunId = null,
         int limit = 200,
+        Guid? projectId = null,
+        DateTimeOffset? before = null,
         CancellationToken ct = default) =>
-        TypedResults.Ok(await sessions.ListFilteredAsync(new SessionQuery(state, browser, engine, testRunId, limit), ct));
+        TypedResults.Ok(await sessions.ListFilteredAsync(new SessionQuery(state, browser, engine, testRunId, limit, projectId, before), ct));
 
-    private static async Task<Results<Created<CreateSessionResponse>, ValidationProblem, ProblemHttpResult>> CreateAsync(
+    private static async Task<IResult> CreateAsync(
         CreateSessionRequest request, SessionService sessions, HttpContext http, CancellationToken ct)
     {
         var result = await sessions.CreateAsync(request, ct);
-        if (result.LimitReached)
+        if (result.Error is { } error)
         {
-            return TypedResults.Problem(
-                "The maximum number of active sessions is running. Stop one and try again.",
-                statusCode: StatusCodes.Status429TooManyRequests);
+            return error.ToHttp();
         }
 
         if (result.Errors is not null)
@@ -78,8 +90,17 @@ internal static class SessionEndpoints
     private static async Task<Results<Ok<SessionDto>, NotFound>> GetAsync(Guid id, SessionService sessions, CancellationToken ct) =>
         await sessions.GetAsync(id, ct) is { } session ? TypedResults.Ok(session) : TypedResults.NotFound();
 
-    private static async Task<Results<Ok<SessionDto>, NotFound>> StopAsync(Guid id, SessionService sessions, CancellationToken ct) =>
-        await sessions.StopAsync(id, ct) is { } session ? TypedResults.Ok(session) : TypedResults.NotFound();
+    private static async Task<IResult> SetNetworkAsync(
+        Guid id, SetNetworkProfileRequest request, SessionService sessions, CancellationToken ct)
+    {
+        var profile = NetworkProfiles.Find(request.Profile);
+        return profile is null && !string.IsNullOrWhiteSpace(request.Profile) && request.Profile != NetworkProfiles.None
+            ? Error.Invalid("profile", $"Choose from: {string.Join(", ", NetworkProfiles.All.Select(p => p.Name))}, {NetworkProfiles.None}.").ToHttp()
+            : (await sessions.SetNetworkProfileAsync(id, profile, ct)).ToHttp();
+    }
+
+    private static async Task<ApiResult<SessionDto>> StopAsync(Guid id, SessionService sessions, CancellationToken ct) =>
+        (await sessions.StopAsync(id, ct)).ToHttp();
 
     private static async Task<Results<Ok<IReadOnlyList<SessionEventDto>>, NotFound>> ListEventsAsync(
         Guid id, SessionService sessions, CancellationToken ct) =>
@@ -91,29 +112,36 @@ internal static class SessionEndpoints
             ? TypedResults.NotFound()
             : TypedResults.Ok(await artifacts.ListAsync(id, ct));
 
-    private static async Task<Results<FileStreamHttpResult, NotFound>> DownloadArtifactAsync(
+    private static async Task<Results<FileStreamHttpResult, NotFound, ProblemHttpResult>> DownloadArtifactAsync(
         Guid id, Guid artifactId, ArtifactService artifacts, HttpContext http, CancellationToken ct)
     {
-        if (await artifacts.OpenAsync(id, artifactId, ct) is not { } found)
+        try
         {
-            return TypedResults.NotFound();
-        }
+            if (await artifacts.OpenAsync(id, artifactId, ct) is not { } found)
+            {
+                return TypedResults.NotFound();
+            }
 
-        // Evidence comes from untrusted pages: always download, never render in our origin.
-        http.Response.Headers.XContentTypeOptions = "nosniff";
-        return TypedResults.File(found.Content, found.Artifact.ContentType, found.Artifact.FileName);
+            // Evidence comes from untrusted pages: always download, never render in our origin.
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return TypedResults.File(found.Content, found.Artifact.ContentType, found.Artifact.FileName);
+        }
+        catch (ArtifactUnreadableException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status500InternalServerError);
+        }
     }
 
-    private static async Task<Results<Ok<ArtifactDto>, NotFound, ProblemHttpResult>> CaptureScreenshotAsync(
-        Guid id, SessionService sessions, IHttpClientFactory clients, CancellationToken ct)
+    private static async Task<IResult> CaptureScreenshotAsync(
+        Guid id, SessionService sessions, NodeConnections nodes, CancellationToken ct)
     {
-        var session = await sessions.GetAsync(id, ct);
-        if (session is null)
+        var session = await sessions.FindControllableAsync(id, ct);
+        if (session.Error is { } error)
         {
-            return TypedResults.NotFound();
+            return error.ToHttp();
         }
 
-        if (string.Equals(session.Engine, nameof(SessionEngine.Android), StringComparison.OrdinalIgnoreCase))
+        if (session.Value!.Engine == SessionEngine.Android)
         {
             var target = await sessions.FindLiveTargetAsync(id, ct);
             if (target is null)
@@ -123,7 +151,7 @@ internal static class SessionEndpoints
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            var png = await AndroidSessionEndpoints.TryCaptureScreenshotAsync(id, target, clients, ct);
+            var png = await AndroidSessionEndpoints.TryCaptureScreenshotAsync(id, target, nodes, ct);
             if (png is null)
             {
                 return TypedResults.Problem(
@@ -143,17 +171,18 @@ internal static class SessionEndpoints
                 statusCode: StatusCodes.Status409Conflict);
     }
 
-    private static async Task<Results<Ok<SessionConnectionDto>, NotFound, ProblemHttpResult>> ConnectAsync(
+    private static async Task<IResult> ConnectAsync(
         Guid id, SessionService sessions, ViewerTickets tickets, HttpContext http, CancellationToken ct)
     {
-        var session = await sessions.GetAsync(id, ct);
-        if (session is null)
+        // VNC has one password that also allows input, so watching needs the right to control.
+        var session = await sessions.FindControllableAsync(id, ct);
+        if (session.Error is { } error)
         {
-            return TypedResults.NotFound();
+            return error.ToHttp();
         }
 
-        // Android sessions have a gateway for automation, but no screen to watch.
-        if (string.Equals(session.Engine, nameof(SessionEngine.Android), StringComparison.OrdinalIgnoreCase)
+        // Android devices stream through their own endpoint, see AndroidStreamEndpoints.
+        if (session.Value!.Engine == SessionEngine.Android
             || await sessions.FindLiveTargetAsync(id, ct) is not { } target)
         {
             return TypedResults.Problem("The session has no live browser.", statusCode: StatusCodes.Status409Conflict);
@@ -198,13 +227,13 @@ internal static class SessionEndpoints
         };
     }
 
-    private static async Task<Results<Ok<ArtifactDto>, NotFound, BadRequest<ProblemDetails>>> UploadClientArtifactAsync(
+    private static async Task<IResult> UploadClientArtifactAsync(
         Guid id,
         string? kind,
         string? fileName,
         HttpContext http,
         SessionService sessions,
-        IOptions<ArtifactOptions> artifactOptions,
+        ArtifactService artifacts,
         CancellationToken ct)
     {
         if (!TryParseArtifactKind(kind ?? http.Request.Headers[CrossLabHeaders.ArtifactKind].ToString(), out var parsed))
@@ -212,23 +241,15 @@ internal static class SessionEndpoints
             return TypedResults.BadRequest(new ProblemDetails { Detail = "Specify a valid artifact kind." });
         }
 
-        var maxBytes = parsed is ArtifactKind.Video or ArtifactKind.PlaywrightTrace
-            ? artifactOptions.Value.MaxVideoSizeBytes
-            : artifactOptions.Value.MaxSizeBytes;
-        var bytes = await ReadBoundedBodyAsync(http.Request.Body, maxBytes, ct);
-        if (bytes is null)
+        // Checked before the body is read, so that nobody can send evidence that will be refused.
+        if ((await sessions.FindControllableAsync(id, ct)).Error is { } error)
         {
-            return TypedResults.BadRequest(new ProblemDetails { Detail = $"Artifact exceeds maximum allowed size ({maxBytes} bytes)." });
+            return error.ToHttp();
         }
 
-        if (bytes.Length == 0)
-        {
-            return TypedResults.BadRequest(new ProblemDetails { Detail = "Artifact body must not be empty." });
-        }
-
-        return await sessions.UploadArtifactAsync(id, parsed, bytes, fileName, ct) is { } artifact
+        return await sessions.UploadArtifactAsync(id, parsed, http.Request.Body, fileName, ct) is { } artifact
             ? TypedResults.Ok(artifact)
-            : TypedResults.NotFound();
+            : TypedResults.BadRequest(new ProblemDetails { Detail = SizeProblem(artifacts, parsed) });
     }
 
     private static async Task<Results<Ok<ArtifactDto>, UnauthorizedHttpResult, NotFound, BadRequest<ProblemDetails>>> UploadNodeArtifactAsync(
@@ -238,7 +259,7 @@ internal static class SessionEndpoints
         string? fileName,
         HttpContext http,
         NodeSessionSyncService sync,
-        IOptions<ArtifactOptions> artifactOptions,
+        ArtifactService artifacts,
         CancellationToken ct)
     {
         if (!TryParseArtifactKind(kind ?? http.Request.Headers[CrossLabHeaders.ArtifactKind].ToString(), out var parsed))
@@ -246,21 +267,13 @@ internal static class SessionEndpoints
             return TypedResults.BadRequest(new ProblemDetails { Detail = "Specify a valid artifact kind." });
         }
 
-        var maxBytes = parsed is ArtifactKind.Video or ArtifactKind.PlaywrightTrace
-            ? artifactOptions.Value.MaxVideoSizeBytes
-            : artifactOptions.Value.MaxSizeBytes;
-        var bytes = await ReadBoundedBodyAsync(http.Request.Body, maxBytes, ct);
-        if (bytes is null || bytes.Length == 0)
-        {
-            return TypedResults.BadRequest(new ProblemDetails { Detail = $"Artifact must be non-empty and at most {maxBytes} bytes." });
-        }
-
+        // The node proves itself before a single byte of the body is read.
         var (outcome, artifact) = await sync.UploadArtifactAsync(
-            id, NodeEndpoints.ReadBearerToken(http), sessionId, parsed, bytes, fileName, ct);
+            id, NodeEndpoints.ReadBearerToken(http), sessionId, parsed, http.Request.Body, fileName, ct);
         return outcome switch
         {
             HeartbeatOutcome.Accepted when artifact is not null => TypedResults.Ok(artifact),
-            HeartbeatOutcome.Accepted => TypedResults.BadRequest(new ProblemDetails { Detail = "Artifact could not be stored." }),
+            HeartbeatOutcome.Accepted => TypedResults.BadRequest(new ProblemDetails { Detail = SizeProblem(artifacts, parsed) }),
             HeartbeatOutcome.UnknownNode => TypedResults.NotFound(),
             _ => TypedResults.Unauthorized(),
         };
@@ -269,24 +282,6 @@ internal static class SessionEndpoints
     private static bool TryParseArtifactKind(string? raw, out ArtifactKind kind) =>
         Enum.TryParse(raw, ignoreCase: true, out kind) && Enum.IsDefined(kind);
 
-    private static async Task<byte[]?> ReadBoundedBodyAsync(Stream body, int maxBytes, CancellationToken ct)
-    {
-        using var memory = new MemoryStream();
-        var buffer = new byte[81920];
-        while (true)
-        {
-            var read = await body.ReadAsync(buffer, ct);
-            if (read == 0)
-            {
-                return memory.ToArray();
-            }
-
-            if (memory.Length + read > maxBytes)
-            {
-                return null;
-            }
-
-            memory.Write(buffer, 0, read);
-        }
-    }
+    private static string SizeProblem(ArtifactService artifacts, ArtifactKind kind) =>
+        $"Artifact must not be empty and must not exceed {artifacts.MaxBytesFor(kind)} bytes.";
 }

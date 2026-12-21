@@ -1,0 +1,25 @@
+name: Feature request
+description: An idea for CrossLab
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste passwords, API keys, session addresses, `.env` or files from `deploy/secrets/`.** Issues are public."
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do, and why is it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What could it look like?
+    validations:
+      required: false
+  - type: textarea
+    id: other
+    attributes:
+      label: What did you try instead?
+    validations:
+      required: false

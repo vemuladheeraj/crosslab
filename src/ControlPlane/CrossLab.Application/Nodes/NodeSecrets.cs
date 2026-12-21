@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using CrossLab.Domain.Nodes;
 
 namespace CrossLab.Application.Nodes;
 
@@ -25,6 +26,31 @@ public static class NodeSecrets
         }
 
         return FixedTimeEquals(Hash(secret), expectedHash);
+    }
+
+    /// <summary>
+    /// Checks a node's secret. Accepts a newly issued one too and then retires the old one, so callers must save.
+    /// </summary>
+    public static bool Authenticate(ExecutionNode node, string? secret, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.RevokedAt is not null || string.IsNullOrEmpty(secret))
+        {
+            return false;
+        }
+
+        if (Verify(secret, node.SecretHash))
+        {
+            return true;
+        }
+
+        if (node.PendingSecretHash is not { } pending || !Verify(secret, pending))
+        {
+            return false;
+        }
+
+        node.PromotePendingSecret(now);
+        return true;
     }
 
     public static bool FixedTimeEquals(string a, string b)

@@ -7,6 +7,7 @@ using OpenQA.Selenium.Appium.Android;
 // CrossLab Android Appium sample (UiAutomator2 via CrossLab's authenticated /wd/hub gateway).
 // Usage:
 //   CROSSLAB_URL=http://127.0.0.1:5080
+//   CROSSLAB_API_KEY=clk_...   (an API key with sessions:create, sessions:view and sessions:control)
 //   CROSSLAB_AVD=crosslab_tv_val
 //   CROSSLAB_APK=./samples/android-demo-app/dist/crosslab-demo.apk   (optional)
 //   dotnet run --project samples/CrossLab.AppiumSample
@@ -17,8 +18,12 @@ var avdName = Environment.GetEnvironmentVariable("CROSSLAB_AVD")
 var apkPath = Environment.GetEnvironmentVariable("CROSSLAB_APK");
 var demoPackage = Environment.GetEnvironmentVariable("CROSSLAB_PACKAGE") ?? "com.crosslab.demo";
 
+var apiKey = Environment.GetEnvironmentVariable("CROSSLAB_API_KEY")
+    ?? throw new InvalidOperationException("Set CROSSLAB_API_KEY. Create a key on the dashboard's API keys page or with 'crosslab keys create'.");
+
 using var api = new HttpClient { BaseAddress = new Uri(crossLabUrl + "/") };
 api.Timeout = TimeSpan.FromMinutes(3);
+api.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
 
 Console.WriteLine($"1. Creating CrossLab Android session for AVD '{avdName}'...");
 var createRes = await api.PostAsJsonAsync("api/v1/sessions", new

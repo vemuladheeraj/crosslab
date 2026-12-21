@@ -5,6 +5,7 @@ Each Playwright session runs an isolated `playwright run-server` container (`mcr
 Available environments:
 - `playwright-chromium` (Chromium)
 - `playwright-firefox` (Firefox)
+- `playwright-webkit` (WebKit, the engine of Safari)
 
 Playwright environments support `Automated` mode only.
 
@@ -14,11 +15,13 @@ Playwright environments support `Automated` mode only.
 import { chromium } from 'playwright'
 
 const baseUrl = process.env.CROSSLAB_URL ?? 'http://localhost:5080'
+// An API key with the sessions scopes, from the dashboard or `crosslab keys create`.
+const auth = { Authorization: `Bearer ${process.env.CROSSLAB_API_KEY}` }
 
 // 1. Create a Playwright session (returns accessToken and playwrightUrl once).
 const res = await fetch(`${baseUrl}/api/v1/sessions`, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
+  headers: { ...auth, 'Content-Type': 'application/json' },
   body: JSON.stringify({
     environmentId: 'playwright-chromium',
     mode: 'Automated',
@@ -30,7 +33,7 @@ const { session, accessToken, playwrightUrl } = await res.json()
 
 // 2. Wait until the container is Ready.
 while (true) {
-  const s = await fetch(`${baseUrl}/api/v1/sessions/${session.id}`).then((r) => r.json())
+  const s = await fetch(`${baseUrl}/api/v1/sessions/${session.id}`, { headers: auth }).then((r) => r.json())
   if (s.state === 'Ready') break
   if (s.state.endsWith('Failed') || ['TimedOut', 'Cancelled'].includes(s.state)) {
     throw new Error(`Session ${s.state}: ${s.failureReason ?? ''}`)
@@ -56,11 +59,12 @@ await browser.close()
 const traceBytes = await import('node:fs/promises').then((fs) => fs.readFile('trace.zip'))
 await fetch(`${baseUrl}/api/v1/sessions/${session.id}/artifacts?kind=PlaywrightTrace&fileName=trace.zip`, {
   method: 'POST',
+  headers: auth,
   body: traceBytes,
 })
 
 // 5. Stop the session so CrossLab removes the container and saves container logs.
-await fetch(`${baseUrl}/api/v1/sessions/${session.id}/stop`, { method: 'POST' })
+await fetch(`${baseUrl}/api/v1/sessions/${session.id}/stop`, { method: 'POST', headers: auth })
 ```
 
 ## Authentication options for `/pw/{sessionId}`

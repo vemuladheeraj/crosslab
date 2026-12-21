@@ -1,6 +1,6 @@
 # Running Selenium tests against CrossLab (C#)
 
-A CrossLab session is one isolated browser. Create it through the API, then point `RemoteWebDriver` at the `webDriverUrl` you get back. That URL is `http://<sessionId>:<token>@<host>/wd/hub`; Selenium sends the two values as HTTP Basic credentials, so a client can only reach its own browser.
+A CrossLab session is one isolated browser. Create it through the API with an API key, then point `RemoteWebDriver` at the `webDriverUrl` you get back. That URL is `http://<sessionId>:<token>@<host>/wd/hub`; Selenium sends the two values as HTTP Basic credentials, so a client can only reach its own browser.
 
 `Program.cs` (package `Selenium.WebDriver` 4.55.0):
 
@@ -12,6 +12,8 @@ using OpenQA.Selenium.Remote;
 
 var baseUrl = new Uri(Environment.GetEnvironmentVariable("CROSSLAB_URL") ?? "http://localhost:5080/");
 using var api = new HttpClient { BaseAddress = baseUrl };
+// An API key from the dashboard's API keys page or `crosslab keys create`, with the sessions scopes.
+api.DefaultRequestHeaders.Authorization = new("Bearer", Environment.GetEnvironmentVariable("CROSSLAB_API_KEY"));
 
 // 1. Ask CrossLab for an isolated Chrome.
 var response = await api.PostAsJsonAsync("api/v1/sessions", new { environmentId = "chrome", mode = "Automated" });

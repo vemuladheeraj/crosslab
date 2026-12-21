@@ -1,3 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Members whose name says it all carry no comment. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <Description>Request and response types of the CrossLab API. Use CrossLab.Client to call it.</Description>
+    <PackageTags>crosslab;testing</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 </Project>

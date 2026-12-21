@@ -20,6 +20,11 @@ public sealed class ExecutionNode
 
     public Guid Id { get; private set; }
 
+    public Guid OrganizationId { get; private set; } = Identity.Organization.DefaultId;
+
+    /// <summary>Other organizations may run sessions here too. They never see the node itself.</summary>
+    public bool IsShared { get; private set; }
+
     public string Name { get; private set; }
 
     /// <summary>Human readable OS description reported by the agent, e.g. "Microsoft Windows 10.0.26200".</summary>
@@ -40,10 +45,39 @@ public sealed class ExecutionNode
     /// <summary>Base URL of the node's session gateway, or null if it cannot host sessions.</summary>
     public string? GatewayUrl { get; private set; }
 
+    /// <summary>
+    /// SHA-256 fingerprints of the certificates the gateway may present: one, or two while it is being replaced.
+    /// Empty when the gateway has an ordinary certificate or no TLS.
+    /// </summary>
+    public List<string> GatewayPins { get; private set; } = [];
+
     public NodeStatus Status { get; private set; }
+
+    public NodeHold Hold { get; private set; }
+
+    /// <summary>Operator limit on concurrent sessions; null leaves CPU and memory as the only limits.</summary>
+    public int? MaxSessions { get; private set; }
+
+    public double? CpuPercent { get; private set; }
+
+    public long? MemoryUsedMb { get; private set; }
+
+    public long? DiskFreeMb { get; private set; }
 
     /// <summary>Hash of the per-node secret used to authenticate heartbeats. The plain secret is never stored.</summary>
     public string SecretHash { get; private set; }
+
+    /// <summary>
+    /// A newly issued secret that the agent has not used yet. Both secrets work until it does, so an
+    /// interrupted rotation cannot lock a node out.
+    /// </summary>
+    public string? PendingSecretHash { get; private set; }
+
+    public bool RotationRequested { get; private set; }
+
+    public DateTimeOffset? SecretRotatedAt { get; private set; }
+
+    public DateTimeOffset? RevokedAt { get; private set; }
 
     public DateTimeOffset RegisteredAt { get; private set; }
 
@@ -53,7 +87,8 @@ public sealed class ExecutionNode
         string name,
         NodeHostInfo host,
         string secretHash,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Guid? organizationId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(secretHash);
@@ -67,6 +102,7 @@ public sealed class ExecutionNode
         {
             Id = Guid.CreateVersion7(now),
             Name = name.Trim(),
+            OrganizationId = organizationId ?? Identity.Organization.DefaultId,
             SecretHash = secretHash,
             RegisteredAt = now,
         };
@@ -81,13 +117,20 @@ public sealed class ExecutionNode
         ArgumentException.ThrowIfNullOrWhiteSpace(secretHash);
         ArgumentNullException.ThrowIfNull(host);
         SecretHash = secretHash;
+        PendingSecretHash = null;
+        RotationRequested = false;
+        SecretRotatedAt = now;
+        RevokedAt = null;
         ApplyHostInfo(host);
         MarkSeen(now);
     }
 
-    public void RecordHeartbeat(NodeHostInfo host, DateTimeOffset now)
+    public void RecordHeartbeat(NodeHostInfo host, DateTimeOffset now, NodeUsage? usage = null)
     {
         ArgumentNullException.ThrowIfNull(host);
+        CpuPercent = usage?.CpuPercent is { } cpu && double.IsFinite(cpu) ? Math.Clamp(cpu, 0, 100) : null;
+        MemoryUsedMb = usage?.MemoryUsedMb is >= 0 ? usage.MemoryUsedMb : null;
+        DiskFreeMb = usage?.DiskFreeMb is >= 0 ? usage.DiskFreeMb : null;
         ApplyHostInfo(host);
         MarkSeen(now);
     }
@@ -96,7 +139,7 @@ public sealed class ExecutionNode
     /// <returns><c>true</c> if the status changed.</returns>
     public bool MarkOfflineIfStale(DateTimeOffset cutoff)
     {
-        if (Status == NodeStatus.Offline || LastHeartbeatAt >= cutoff)
+        if (Status is NodeStatus.Offline or NodeStatus.Revoked || LastHeartbeatAt >= cutoff)
         {
             return false;
         }
@@ -105,24 +148,68 @@ public sealed class ExecutionNode
         return true;
     }
 
-    public void Drain() => Status = NodeStatus.Draining;
+    public void Drain() => SetHold(NodeHold.Draining);
 
-    public void Undrain()
+    public void Undrain() => SetHold(NodeHold.None);
+
+    public void StartMaintenance() => SetHold(NodeHold.Maintenance);
+
+    public void Configure(int? maxSessions, bool isShared)
     {
-        if (Status == NodeStatus.Draining)
+        MaxSessions = maxSessions;
+        IsShared = isShared;
+    }
+
+    public void RequestRotation() => RotationRequested = true;
+
+    public void IssueSecret(string secretHash)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(secretHash);
+        PendingSecretHash = secretHash;
+    }
+
+    /// <summary>The agent proved it stored the new secret; the old one stops working.</summary>
+    public void PromotePendingSecret(DateTimeOffset now)
+    {
+        if (PendingSecretHash is { } pending)
         {
-            Status = NodeStatus.Online;
+            SecretHash = pending;
+            PendingSecretHash = null;
+            RotationRequested = false;
+            SecretRotatedAt = now;
+        }
+    }
+
+    public void Revoke(DateTimeOffset now)
+    {
+        RevokedAt ??= now;
+        PendingSecretHash = null;
+        GatewayUrl = null;
+        GatewayPins = [];
+        Status = NodeStatus.Revoked;
+    }
+
+    private void SetHold(NodeHold hold)
+    {
+        Hold = hold;
+        if (Status is not (NodeStatus.Offline or NodeStatus.Revoked))
+        {
+            Status = StatusFor(hold);
         }
     }
 
     private void MarkSeen(DateTimeOffset now)
     {
         LastHeartbeatAt = now;
-        if (Status != NodeStatus.Draining)
-        {
-            Status = NodeStatus.Online;
-        }
+        Status = StatusFor(Hold);
     }
+
+    private static NodeStatus StatusFor(NodeHold hold) => hold switch
+    {
+        NodeHold.Draining => NodeStatus.Draining,
+        NodeHold.Maintenance => NodeStatus.Maintenance,
+        _ => NodeStatus.Online,
+    };
 
     private void ApplyHostInfo(NodeHostInfo host)
     {
@@ -130,6 +217,7 @@ public sealed class ExecutionNode
         Architecture = host.Architecture;
         AgentVersion = host.AgentVersion;
         GatewayUrl = host.GatewayUrl;
+        GatewayPins = host.GatewayUrl is null ? [] : [.. host.GatewayPins ?? []];
         CpuCount = Math.Max(0, host.CpuCount);
         MemoryMb = Math.Max(0, host.MemoryMb);
         Capabilities = host.Capabilities

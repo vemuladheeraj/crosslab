@@ -16,6 +16,7 @@ export default defineConfig({
       '/pw': { target: apiTarget, ws: true },
       '/wd': apiTarget,
       '/health': apiTarget,
+      '/openapi': apiTarget,
     },
   },
 })

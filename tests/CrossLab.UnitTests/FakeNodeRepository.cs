@@ -12,15 +12,27 @@ internal sealed class FakeNodeRepository : INodeRepository
     public Task<ExecutionNode?> FindByIdAsync(Guid id, CancellationToken cancellationToken) =>
         Task.FromResult(Nodes.FirstOrDefault(n => n.Id == id));
 
-    public Task<ExecutionNode?> FindByNameAsync(string name, CancellationToken cancellationToken) =>
-        Task.FromResult(Nodes.FirstOrDefault(n => n.Name == name));
+    public Task<ExecutionNode?> FindByNameAsync(Guid organizationId, string name, CancellationToken cancellationToken) =>
+        Task.FromResult(Nodes.FirstOrDefault(n => n.OrganizationId == organizationId && n.Name == name));
+
+    public List<NodePairingCode> Codes { get; } = [];
+
+    public Task<IReadOnlyList<ExecutionNode>> ListUsableAsync(Guid organizationId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ExecutionNode>>(Nodes.Where(n => n.OrganizationId == organizationId || n.IsShared).ToList());
+
+    public Task<ExecutionNode?> FindHostAsync(Guid id, CancellationToken cancellationToken) => FindByIdAsync(id, cancellationToken);
+
+    public Task<NodePairingCode?> FindPairingCodeAsync(string codeHash, CancellationToken cancellationToken) =>
+        Task.FromResult(Codes.FirstOrDefault(c => c.CodeHash == codeHash));
+
+    public void Add(NodePairingCode code) => Codes.Add(code);
 
     public Task<IReadOnlyList<ExecutionNode>> ListAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ExecutionNode>>(Nodes.OrderBy(n => n.Name).ToList());
 
     public Task<IReadOnlyList<ExecutionNode>> ListStaleAsync(DateTimeOffset cutoff, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ExecutionNode>>(
-            Nodes.Where(n => n.Status != NodeStatus.Offline && n.LastHeartbeatAt < cutoff).ToList());
+            Nodes.Where(n => n.Status is not (NodeStatus.Offline or NodeStatus.Revoked) && n.LastHeartbeatAt < cutoff).ToList());
 
     public void Add(ExecutionNode node) => Nodes.Add(node);
 

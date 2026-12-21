@@ -2,6 +2,7 @@ import { api } from '../api/client'
 import type { EnvironmentDto } from '../api/types'
 import { StatusBadge } from '../components/StatusBadge'
 import { Empty, PageHeader, Polled, Section } from '../components/ui'
+import { useAuth } from '../lib/auth'
 import { formatMemory } from '../lib/format'
 import { usePolling } from '../lib/usePolling'
 
@@ -34,6 +35,7 @@ export function Environments() {
 }
 
 function EnvironmentTable({ environments }: { environments: EnvironmentDto[] }) {
+  const { can } = useAuth()
   return (
     <table className="data-table table-fixed">
       <thead>
@@ -71,12 +73,12 @@ function EnvironmentTable({ environments }: { environments: EnvironmentDto[] }) 
               </div>
             </td>
             <td className="text-right">
-              {e.available ? (
+              {!e.available ? (
+                <span className="text-ink-soft">No online node</span>
+              ) : can('sessions:create') && (
                 <a className="link font-medium" href={`#/new/${e.id}`}>
                   New session<span className="sr-only"> with {e.displayName}</span>
                 </a>
-              ) : (
-                <span className="text-ink-soft">No online node</span>
               )}
             </td>
           </tr>

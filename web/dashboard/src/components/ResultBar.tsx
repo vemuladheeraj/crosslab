@@ -1,4 +1,16 @@
-import type { TestRunDto } from '../api/types'
+import type { TestResultCountsDto, TestRunDto } from '../api/types'
+
+/** Counts from imported test reports. */
+export function TestCounts({ counts }: { counts: TestResultCountsDto | null | undefined }) {
+  if (!counts) return <span className="whitespace-nowrap text-ink-soft">No report</span>
+  return (
+    <span className="whitespace-nowrap tabular-nums">
+      {counts.failed > 0 && <span className="text-bad">{counts.failed} failed, </span>}
+      {counts.passed} passed{counts.skipped > 0 && `, ${counts.skipped} skipped`}
+      {counts.other > 0 && `, ${counts.other} other`}
+    </span>
+  )
+}
 
 /** Share of failed, completed and active sessions in a run, with the counts written out below. */
 export function ResultBar({ run }: { run: TestRunDto }) {

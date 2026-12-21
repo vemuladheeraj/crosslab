@@ -28,7 +28,7 @@ public sealed class NodeSessionSyncService(
             return new SyncResult(HeartbeatOutcome.UnknownNode, null);
         }
 
-        if (!NodeSecrets.Verify(secret ?? string.Empty, node.SecretHash))
+        if (!NodeSecrets.Authenticate(node, secret, clock.GetUtcNow()))
         {
             return new SyncResult(HeartbeatOutcome.InvalidSecret, null);
         }
@@ -60,13 +60,17 @@ public sealed class NodeSessionSyncService(
                 session.Mode.ToString(),
                 session.CpuLimit,
                 session.MemoryMb,
-                session.ExpiresAt,
+                // The node sets the runtime's hard limit once. A warm one must outlive its wait plus its later use.
+                session.IsWarm ? session.ExpiresAt.AddMinutes(options.Value.MaxTimeoutMinutes) : session.ExpiresAt,
                 !remove && (session.Engine != SessionEngine.Android || node.Capabilities.Contains("android:appium:enabled") || node.GatewayUrl is not null)
                     ? session.RuntimeSecret
                     : null,
                 session.Engine.ToString(),
                 session.RecordVideo,
-                session.AvdName));
+                session.AvdName,
+                session.CaptureNetwork,
+                session.NetworkProfile,
+                session.Settings.ToContract()));
         }
 
         await SaveAsync(cancellationToken).ConfigureAwait(false);
@@ -78,7 +82,7 @@ public sealed class NodeSessionSyncService(
         string? secret,
         Guid sessionId,
         ArtifactKind kind,
-        ReadOnlyMemory<byte> content,
+        Stream content,
         string? fileName,
         CancellationToken cancellationToken)
     {
@@ -88,7 +92,7 @@ public sealed class NodeSessionSyncService(
             return (HeartbeatOutcome.UnknownNode, null);
         }
 
-        if (!NodeSecrets.Verify(secret ?? string.Empty, node.SecretHash))
+        if (!NodeSecrets.Authenticate(node, secret, clock.GetUtcNow()))
         {
             return (HeartbeatOutcome.InvalidSecret, null);
         }

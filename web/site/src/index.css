@@ -1,0 +1,212 @@
+@import "tailwindcss";
+@import "@fontsource-variable/ibm-plex-sans/wght.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+
+/* CrossLab design tokens — derived directly from docs/images/logo.png and web/dashboard/src/index.css.
+   No neon gradients, no glassmorphic blur soup. Brushed gold marks only primary actions,
+   active selections, and live signal paths; semantic colours are strictly reserved for state. */
+:root {
+  --obsidian: #0d0c0a;
+  --obsidian-deep: #060605;
+  --obsidian-raised: #171512;
+  --obsidian-card: #1d1a16;
+  --obsidian-line: #2d2923;
+  --obsidian-line-strong: #464037;
+  --obsidian-ink: #f0ece4;
+  --obsidian-ink-soft: #a9a295;
+
+  --paper: #faf9f6;
+  --paper-alt: #f3f1ec;
+  --paper-surface: #ffffff;
+  --paper-line: #e2dfd7;
+  --paper-line-strong: #beb9ad;
+  --paper-ink: #191815;
+  --paper-ink-soft: #5b574e;
+
+  --gold: #e3ad3f;
+  --gold-hover: #f0bf58;
+  --gold-deep: #b88218;
+  --gold-tint: rgba(227, 173, 63, 0.12);
+
+  --good: #2b7a4b;
+  --good-bright: #67b98a;
+  --busy: #2a6392;
+  --busy-bright: #82b3da;
+  --warn: #94590a;
+  --warn-bright: #e0a54c;
+  --bad: #b3302a;
+  --bad-bright: #f17f73;
+  --idle: #87837a;
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--obsidian);
+    color: var(--paper-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background: var(--gold);
+    color: var(--obsidian);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  a,
+  summary {
+    cursor: pointer;
+  }
+}
+
+/* Subtle engineering blueprint grid — crisp hairlines, never distracting */
+.blueprint-dark {
+  background-image:
+    linear-gradient(to right, rgba(227, 173, 63, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(227, 173, 63, 0.045) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+.blueprint-light {
+  background-image:
+    linear-gradient(to right, rgba(25, 24, 21, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(25, 24, 21, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Seamless fade mask so docs/images/logo.png (#000 ground) melts directly into the obsidian stage */
+.logo-feathered {
+  mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, transparent 100%);
+}
+
+/* Animated metallic glint sweep used sparingly on the logo showcase */
+@keyframes glint-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.45;
+  }
+  42% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.logo-glint::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(240, 191, 88, 0.22) 50%,
+    transparent 100%
+  );
+  animation: glint-sweep 7.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes pulse-dot {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.live-dot {
+  animation: pulse-dot 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .logo-glint::after,
+  .live-dot {
+    animation: none;
+  }
+}
+
+/* Clean custom scrollbars for code panes */
+.code-scroll::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+.code-scroll::-webkit-scrollbar-track {
+  background: #14120f;
+}
+.code-scroll::-webkit-scrollbar-thumb {
+  background: #3a352c;
+  border-radius: 2px;
+}
+.code-scroll::-webkit-scrollbar-thumb:hover {
+  background: #554e41;
+}
+
+/* Ruled technical tables */
+.spec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.spec-table th {
+  padding: 0.75rem 1rem 0.75rem 0;
+  border-bottom: 1px solid var(--paper-line-strong);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--paper-ink-soft);
+  text-align: left;
+  white-space: nowrap;
+}
+.spec-table td {
+  padding: 0.9rem 1rem 0.9rem 0;
+  border-bottom: 1px solid var(--paper-line);
+  vertical-align: top;
+}
+.spec-table tr:last-child td {
+  border-bottom: none;
+}
+.spec-table tbody tr {
+  transition: background-color 140ms ease;
+}
+.spec-table tbody tr:hover {
+  background-color: rgba(227, 173, 63, 0.055);
+}
+.spec-table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

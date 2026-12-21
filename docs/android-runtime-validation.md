@@ -61,7 +61,7 @@ Two dedicated Android E2E test suites were added:
 
 ## 3. Windows Live Validation Results
 
-Two isolated AVDs were created in a temporary scratch `ANDROID_AVD_HOME` using `AvdManagerCli` (without touching `C:\Users\vhari\.android\avd`):
+Two isolated AVDs were created in a temporary scratch `ANDROID_AVD_HOME` using `AvdManagerCli` (without touching `C:\Users\you\.android\avd`):
 - `crosslab_tv_val` (`tv_1080p`, API 36, `android-tv;x86_64`) with `crosslab-owner.json` (`AvdOwnership.CrossLab`).
 - `ext_user_tv` (`tv_1080p`, API 36, `android-tv;x86_64`) **without** ownership marker (`AvdOwnership.User`).
 

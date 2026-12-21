@@ -14,6 +14,8 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\sdk\dotnet\CrossLab.Client\CrossLab.Client.csproj" />
     <ProjectReference Include="..\..\src\ControlPlane\CrossLab.Api\CrossLab.Api.csproj" />
+    <ProjectReference Include="..\..\src\Cli\CrossLab.Cli\CrossLab.Cli.csproj" />
   </ItemGroup>
 </Project>

@@ -32,7 +32,8 @@ public sealed partial class AndroidSessionSupervisor(
     IAppiumSessionService? appiumSessions = null,
     IAppiumServerService? appiumServer = null,
     IAndroidAppService? apps = null,
-    IAndroidEvidenceService? evidence = null)
+    IAndroidEvidenceService? evidence = null,
+    IAndroidDeviceControl? devices = null)
 {
     /// <summary>How often the state kept by the readiness service is read. This runs no command.</summary>
     internal static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(1);
@@ -316,6 +317,11 @@ public sealed partial class AndroidSessionSupervisor(
 
         var serial = booted.Health!.AdbSerial;
         tracked.AdbSerial = serial;
+        if (devices is not null && !string.IsNullOrEmpty(serial))
+        {
+            await devices.PrepareAsync(serial, cancellationToken).ConfigureAwait(false);
+        }
+
         string? appiumSessionId = null;
         string? appiumState = null;
         int? systemPort = null;

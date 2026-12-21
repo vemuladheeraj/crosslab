@@ -28,6 +28,28 @@ yet, so install from a checkout. Read [what was tested](docs/status.md) and the 
 | **Several computers** | Linux and Windows nodes join with a one-time code. Traffic to them is encrypted. |
 | **Connections** | REST API, SDKs for .NET, TypeScript and Python, a command line, CI examples, and an MCP server for AI agents. |
 
+## A look at the dashboard
+
+**Use a browser by hand.** The live view takes your mouse and keyboard, and the timeline shows each step of the session.
+
+![A Chrome session in the live view, with its timeline and details](docs/images/dashboard-session.png)
+
+**See what failed.** Import your test reports, filter them, and compare a run with an earlier one.
+
+| A test run | What changed since the last run |
+| --- | --- |
+| ![A test run with one failed and nine passed tests](docs/images/dashboard-run.png) | ![Two runs compared: one test still fails and one is fixed](docs/images/dashboard-compare.png) |
+
+**Set it up and keep it healthy.**
+
+| Browsers that your nodes offer | Templates for sessions |
+| --- | --- |
+| ![The list of Selenium and Playwright browsers](docs/images/dashboard-browsers.png) | ![A session template with screen size, language and time zone](docs/images/dashboard-templates.png) |
+| **Getting started** | **Diagnostics** |
+| ![The steps from the first account to the first browser](docs/images/dashboard-getting-started.png) | ![Checks of the database, evidence storage, configuration and nodes](docs/images/dashboard-diagnostics.png) |
+
+The pictures show version 0.2.0 with sample data.
+
 ## What runs where
 
 | Session | Linux node | Windows node |
@@ -125,8 +147,6 @@ flowchart LR
 
 One control plane schedules sessions and passes WebDriver, Playwright and Appium traffic to the node that runs them.
 [Architecture](docs/architecture.md)
-
-![A Chrome session in the dashboard's live view](docs/images/dashboard-session.png)
 
 ## Deployment
 

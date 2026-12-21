@@ -50,6 +50,12 @@ const INITIAL_ARTIFACTS = [
   { name: 'logcat.txt', kind: 'Logcat', size: '42 KB', sha: '3b12c7…e419' },
 ]
 
+const SCREENSHOTS = [
+  { src: './assets/dashboard-overview.png', caption: 'The overview with sessions, nodes and capacity' },
+  { src: './assets/dashboard-session.png', caption: 'A Chrome session in the live view' },
+  { src: './assets/dashboard-run.png', caption: 'A test run with imported results' },
+]
+
 export function ConsolePreviewSection() {
   const [tab, setTab] = useState<ConsoleTab>('overview')
   const [hovered, setHovered] = useState<(typeof SAMPLE_OUTCOMES)[number] | null>(null)
@@ -88,7 +94,7 @@ export function ConsolePreviewSection() {
               {[
                 { id: 'overview', label: 'Overview' },
                 { id: 'android', label: 'Android Session' },
-                { id: 'archive', label: 'Phase 1 Screenshot' },
+                { id: 'archive', label: 'Screenshots' },
               ].map((item) => {
                 const active = tab === item.id
                 return (
@@ -125,12 +131,12 @@ export function ConsolePreviewSection() {
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#3d372f]" />
                 <span className="ml-2 truncate font-mono text-[0.72rem] text-[#8f887b]">
                   {tab === 'archive'
-                    ? 'docs/images/dashboard-phase1.png'
+                    ? 'CrossLab 0.2.0'
                     : 'http://localhost:8080/'}
                 </span>
               </div>
               <span className="font-mono text-[0.65rem] uppercase tracking-[0.06em] text-[#787166] sm:text-[0.68rem]">
-                {tab === 'archive' ? 'Actual repo screenshot' : 'Interactive preview · sample data'}
+                {tab === 'archive' ? 'Real screenshots · sample data' : 'Interactive preview · sample data'}
               </span>
             </div>
 
@@ -144,16 +150,19 @@ export function ConsolePreviewSection() {
                   transition={{ duration: 0.22 }}
                   className="bg-[#f5f4f2] p-4 sm:p-6"
                 >
-                  <img
-                    src="./assets/dashboard-phase1.png"
-                    alt="Actual Phase 1 CrossLab dashboard screenshot showing healthy control plane and an online Linux execution node"
-                    className="mx-auto block w-full rounded-[4px] border border-[#d6d1c6]"
-                  />
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[0.74rem] text-[#5b574e]">
-                    <span>
-                      Captured during Phase 1 foundation (Ubuntu 24.04.5 LTS node · v0.1.0).
-                    </span>
-                    <span className="text-[#8c610d]">Original repository asset</span>
+                  <div className="space-y-6">
+                    {SCREENSHOTS.map((shot) => (
+                      <figure key={shot.src}>
+                        <img
+                          src={shot.src}
+                          alt={shot.caption}
+                          width={1920}
+                          height={1200}
+                          className="mx-auto block h-auto w-full rounded-[4px] border border-[#d6d1c6]"
+                        />
+                        <figcaption className="mt-2 font-mono text-[0.74rem] text-[#5b574e]">{shot.caption}</figcaption>
+                      </figure>
+                    ))}
                   </div>
                 </motion.div>
               ) : (
@@ -205,7 +214,7 @@ export function ConsolePreviewSection() {
                         <span className="h-2 w-2 rounded-full bg-[#67b98a]" />
                         Healthy
                       </div>
-                      <div className="text-[#8f887b]">Version 0.1.0, production</div>
+                      <div className="text-[#8f887b]">Version 0.2.0, production</div>
                     </div>
                   </aside>
 
@@ -297,7 +306,7 @@ export function ConsolePreviewSection() {
                                   </span>
                                 </div>
                                 <p className="mt-0.5 text-[0.8rem] text-[#5f5c54]">
-                                  Windows 11, x64, agent 0.1.0 · Docker + WHPX + Appium 4.1.0
+                                  Windows 11, x64, agent 0.2.0 · Docker + WHPX + Appium 4.1.0
                                 </p>
                               </div>
                               <button
@@ -434,9 +443,9 @@ export function ConsolePreviewSection() {
                       </div>
 
                       <div className="rounded-[4px] border border-[#e2e0db] bg-[#f5f4f2] p-3 text-[0.78rem] text-[#5f5c54]">
-                        Click the buttons above to simulate evidence capture. Live screen streaming
-                        is intentionally deferred until a signed streaming bridge is built — no raw
-                        ADB or emulator gRPC ports are exposed.
+                        Click the buttons above to simulate evidence capture. In CrossLab, the emulator&apos;s
+                        screen is live, with touch and keyboard. No raw ADB or emulator gRPC ports are
+                        exposed.
                       </div>
                     </div>
                   )}

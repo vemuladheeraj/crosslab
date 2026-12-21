@@ -107,7 +107,7 @@ export const ENVIRONMENTS: BrowserEnvironment[] = [
     browser: 'android',
     version: 'Appium 4.1',
     engine: 'Appium',
-    modes: 'Automated',
+    modes: 'Manual, Automated',
     endpoint: '/wd/hub + /android/*',
     image: 'Host WHPX / KVM · UiAutomator2 10.8.5',
     cpu: 2,
@@ -160,13 +160,12 @@ export const MULTI_VERSION_CONFIG_SNIPPET = `{
 
 export const QUICK_START_COMMANDS = {
   compose: {
-    label: 'Docker Compose',
-    note: 'Requires Docker Desktop with Linux containers. Open http://localhost:8080 when ready.',
+    label: 'Install',
+    note: 'Requires Docker and the .NET 10 SDK. Creates the settings, secrets and your first account, then open http://localhost:8080.',
     lines: [
       'git clone https://github.com/vemuladheeraj/crosslab.git',
       'cd crosslab',
-      'Copy-Item .env.example .env   # edit secrets; set POSTGRES_PORT if 5432 is taken',
-      'docker compose up -d --build',
+      'dotnet run --project src/Cli/CrossLab.Cli -- setup',
     ],
   },
   dev: {
@@ -733,36 +732,43 @@ export const ROADMAP_PHASES: RoadmapPhase[] = [
   },
   {
     phase: 'Phase 5',
-    title: 'Hybrid fleet & auth',
-    status: 'planned',
-    badge: 'Planned',
-    scope: 'Remote Linux and Windows nodes over TLS, capacity-aware multi-node scheduling, user authentication, and roles.',
+    title: 'Hybrid fleet & accounts',
+    status: 'done',
+    badge: 'Done (one host)',
+    scope: 'Accounts, organizations, roles and API keys; Linux and Windows nodes over TLS; encrypted evidence; CLI, MCP server and live Android view. A node on a separate computer is still to be tried.',
+  },
+  {
+    phase: 'Phase 6',
+    title: 'Public beta',
+    status: 'implemented',
+    badge: 'Implemented',
+    scope: 'Installer and diagnostics, SDKs for .NET, TypeScript and Python, CI examples, session templates, test result import, and extensions. No release is published yet.',
   },
   {
     phase: 'Later',
     title: 'Platform expansion',
     status: 'idea',
     badge: 'Ideas',
-    scope: 'macOS nodes, Safari, iOS simulators, Android live streaming bridge, and Kubernetes deployment.',
+    scope: 'macOS nodes, Safari, iOS simulators, physical Android devices, and several control plane instances.',
   },
 ]
 
 export const LIMITATIONS = [
   {
-    title: 'No user accounts yet',
-    detail: 'Anyone who can reach the API can view, watch, and stop every session. Intended for trusted local networks until Phase 5.',
+    title: 'No published release yet',
+    detail: 'Install from a checkout of the repository. Ready-made programs, packages and images are prepared but not published.',
   },
   {
-    title: 'Plain HTTP between API & nodes',
-    detail: 'Both gateway hops run over HTTP today. Remote multi-machine fleets require TLS first (planned in Phase 5).',
+    title: 'No external security audit',
+    detail: 'The security review was internal. The node agent controls Docker, which equals administrator rights on its computer.',
   },
   {
     title: 'Single API instance',
     detail: 'Scheduling and viewer tickets live in-process; horizontal API scaling is not implemented yet.',
   },
   {
-    title: 'Android live streaming deferred',
-    detail: 'Screenshots and bounded MP4 screen recording work today; interactive remote screen streaming awaits a signed streaming bridge.',
+    title: 'Not tried on separate computers',
+    detail: 'Nodes on other physical computers, a public certificate, and many Android emulators at once have not been tested yet.',
   },
   {
     title: 'Native agent egress filtering',

@@ -10,7 +10,7 @@ Fonts (`IBM Plex Sans Variable` and `IBM Plex Mono`) are self-hosted via `@fonts
 |---|---|
 | `public/assets/crosslab-logo-full.png` | `docs/images/logo.png` |
 | `public/assets/crosslab-mark.png` | `web/dashboard/public/logo.png` |
-| `public/assets/dashboard-phase1.png` | `docs/images/dashboard-phase1.png` |
+| `public/assets/dashboard-{overview,session,run}.png` | `docs/images/` |
 | `public/favicon.png` | `web/dashboard/public/favicon.png` |
 
 ## Local development

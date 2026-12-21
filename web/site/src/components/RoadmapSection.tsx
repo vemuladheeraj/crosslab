@@ -104,8 +104,7 @@ export function RoadmapSection() {
             <div className="min-w-0">
               <h3 className="text-[1.45rem] font-semibold tracking-[-0.02em]">Delivery roadmap</h3>
               <p className="mt-2 text-[0.92rem] text-[#5b574e]">
-                Actual phase progress from docs/roadmap.md — Phase 4 live-validated on Windows WHPX
-                and WSL2 Ubuntu 24.04 KVM.
+                Progress from docs/roadmap.md. The status page lists what was tested, and how.
               </p>
 
               <ol className="mt-7 divide-y divide-[#dedad0] border-y border-[#dedad0]">

@@ -54,7 +54,7 @@ export function Hero() {
               <span className="text-[#464037]">/</span>
               <span>.NET 10 + React</span>
               <span className="text-[#464037]">/</span>
-              <span className="text-[#e3ad3f]">Phase 4 validated</span>
+              <span className="text-[#e3ad3f]">Beta 0.2.0</span>
             </motion.div>
 
             <motion.h1

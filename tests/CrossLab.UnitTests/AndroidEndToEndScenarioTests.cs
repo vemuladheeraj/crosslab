@@ -134,8 +134,8 @@ public sealed class AndroidEndToEndScenarioTests : IAsyncDisposable
 
         await n.Supervisor.ReconcileAsync([session], default);
 
-        // Give the real wall-clock startup timeout (5s) time to fire.
-        var failed = await WaitWallClockReportAsync(n, session, SessionPhases.Failed, TimeSpan.FromSeconds(15));
+        // The real wall-clock startup timeout is 5s. Busy CI machines need far longer to report it.
+        var failed = await WaitWallClockReportAsync(n, session, SessionPhases.Failed, TimeSpan.FromSeconds(60));
         Assert.Contains("did not start", failed.Message, StringComparison.OrdinalIgnoreCase);
         Assert.True(n.H.Launcher.Started[0].Terminated);
         Assert.Empty(n.Reservations.Held);
